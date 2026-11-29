@@ -191,6 +191,13 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   Checked: HTTP providers against a mock server only (no paid call, no key created), Credential Manager round trip,
   Settings in Edge at 1440 x 900 and 1280 x 720, Claude Code AI pass end to end in the app on a copy of the 19.35 take
   ("AI provider test"). Not checked: a real Anthropic key, a real Ollama.
+- **Done (2026-11-29, branch `claude/all-day-recording`, not merged):** "All day" recording (plan and numbers
+  `docs/superpowers/plans/2026-11-29-all-day.md`). Chip-line switch on the setup bar: 720p H.264 at 10 fps, 30 minute
+  parts (each a normal take), voice squeezed to `mic.opus` when a part closes (format note in the M1 design), never-record
+  pauses (Settings > Devices), lands on Home. About 96 MB per hour measured. Code: `crates/capture/src/allday.rs`,
+  `privacy.rs`, `squeeze.rs`, `win/all_day.rs`, `win/foreground.rs`, `apps/desktop/src/recorder/allDay.ts`,
+  `apps/desktop/src/settings/NeverRecordRows.tsx`. CLI: `marz-capture record <folder> --all-day [--part-secs N]`.
+  Checked on Windows: CLI parts, auto pause, crash and recover, Whisper on Opus, the app (see the plan). Not checked: a full day.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and

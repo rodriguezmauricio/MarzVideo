@@ -1,6 +1,7 @@
 //! Marz capture engine: screen, mic and input capture written into a `.marz` project.
 //! Windows-only code lives in `win`; everything else is cross-platform.
 
+pub mod allday;
 pub mod clock;
 pub mod events;
 pub mod ffmpeg;
@@ -10,7 +11,9 @@ pub mod mic_timeline;
 pub mod project;
 pub mod recover;
 pub mod region;
+pub mod privacy;
 pub mod slots;
+pub mod squeeze;
 pub mod writer;
 #[cfg(windows)]
 pub mod win;

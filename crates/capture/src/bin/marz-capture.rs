@@ -23,6 +23,7 @@ const USAGE: &str = "usage:
                       [--no-mic] [--mic-id ID] [--system-audio] [--camera-id ID] [--hide-cursor] [--log-keys] [--report]
                       [--pause-at a,b,...] [--resume-at a,b,...] [--zoom-at a,b,...]
                       [--simulate-mic-loss-at SECS] [--simulate-static-screen] [--sync-probe]
+                      [--all-day [--part-secs N] [--never-app a,b] [--never-word w,x] [--front-feed FILE]]
   marz-capture recover <dir>
   marz-capture --list-cameras";
 
@@ -140,6 +141,11 @@ mod cli {
         mic_loss_at: Option<f64>,
         simulate_static: bool,
         sync_probe: bool,
+        all_day: bool,
+        part_secs: u64,
+        never_apps: Vec<String>,
+        never_words: Vec<String>,
+        front_feed: Option<PathBuf>,
     }
 
     fn parse_record(args: &[String]) -> Result<RecordArgs, CliError> {
@@ -166,9 +172,18 @@ mod cli {
             mic_loss_at: None,
             simulate_static: false,
             sync_probe: false,
+            all_day: false,
+            part_secs: marz_capture::allday::PART_SECS,
+            never_apps: Vec::new(),
+            never_words: Vec::new(),
+            front_feed: None,
         };
         fn num<T: std::str::FromStr>(flag: &str, v: Option<&String>) -> Result<T, CliError> {
             v.and_then(|s| s.trim().parse().ok()).ok_or_else(|| CliError::Usage(format!("{flag} needs a number")))
+        }
+        fn words(flag: &str, v: Option<&String>) -> Result<Vec<String>, CliError> {
+            let s = v.ok_or_else(|| CliError::Usage(format!("{flag} needs a list")))?;
+            Ok(s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
         }
         fn list(flag: &str, v: Option<&String>) -> Result<Vec<f64>, CliError> {
             let s = v.ok_or_else(|| CliError::Usage(format!("{flag} needs a list")))?;
@@ -201,6 +216,11 @@ mod cli {
                 "--simulate-mic-loss-at" => a.mic_loss_at = Some(num(flag, it.next())?),
                 "--simulate-static-screen" => a.simulate_static = true,
                 "--sync-probe" => a.sync_probe = true,
+                "--all-day" => a.all_day = true,
+                "--part-secs" => a.part_secs = num(flag, it.next())?,
+                "--never-app" => a.never_apps = words(flag, it.next())?,
+                "--never-word" => a.never_words = words(flag, it.next())?,
+                "--front-feed" => a.front_feed = Some(PathBuf::from(it.next().ok_or_else(|| usage("--front-feed needs a file".into()))?)),
                 other => return Err(usage(format!("unknown flag: {other}"))),
             }
         }
@@ -255,7 +275,13 @@ mod cli {
             camera_id: a.camera_id.clone(),
             presets: vec![ZoomPreset { id: PRESET_ID.into(), name: "Zoom 1".into(), rect: NormRect { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } }],
             encoder: a.encoder.clone(),
+            all_day: false,
         };
+        if a.all_day {
+            let mut opts = opts;
+            opts.out_dir = a.out.clone();
+            return record_all_day(&a, opts);
+        }
 
         // The probe window goes up before the recording starts, so the screen is black from t0.
         let mut probe = None;
@@ -424,6 +450,112 @@ mod cli {
         print!("{text}");
         if a.report {
             fs::write(report.dir.join("capture-report.txt"), &text)?;
+        }
+        if failed {
+            return Err(CliError::Shown);
+        }
+        Ok(())
+    }
+
+    /// `--all-day`: parts of `--part-secs` into the folder `<out>` until `--secs`, Ctrl+Shift+R or a
+    /// failure. `--never-app` / `--never-word` replace the default never-record rules (an empty
+    /// list keeps the defaults). Prints every part, its size and each auto pause.
+    fn record_all_day(a: &RecordArgs, base: RecordOptions) -> Result<(), CliError> {
+        use marz_capture::win::all_day::{AllDay, AllDayOptions};
+        use marz_capture::win::foreground::local_stamp;
+        fs::create_dir_all(&base.out_dir)?;
+        let mut rules = marz_capture::privacy::default_rules();
+        if !a.never_apps.is_empty() || !a.never_words.is_empty() {
+            rules = marz_capture::privacy::NeverRecord { apps: a.never_apps.clone(), words: a.never_words.clone() };
+        }
+        let opts = AllDayOptions {
+            base,
+            part_secs: a.part_secs,
+            rules,
+            min_free_bytes: marz_capture::allday::MIN_FREE_BYTES,
+            front_feed: a.front_feed.clone(),
+            part_name: std::sync::Arc::new(|dir: &Path| {
+                let stamp = local_stamp();
+                let mut n = marz_capture::allday::part_name(&stamp, |n| dir.join(format!("{n}.marz")).exists());
+                // Short test parts can start twice in one minute: add seconds then.
+                if dir.join(format!("{n}.marz")).exists() {
+                    n = format!("{n} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() % 100_000));
+                }
+                n
+            }),
+        };
+        let (tx, rx) = mpsc::channel::<SessionEvent>();
+        let rec = AllDay::start(opts, Box::new(move |e| {
+            let _ = tx.send(e);
+        }))?;
+        let started = Instant::now();
+        println!("all day: parts of {} s into {}", a.part_secs, a.out.display());
+        if let Some(w) = marz_capture::win::foreground::front_window() {
+            println!("front window now: {} | {} (own: {})", w.exe, w.title, w.own);
+        }
+        let mut last_part: Option<PathBuf> = None;
+        let mut last_auto: Option<String> = None;
+        let mut next_progress = 10u64;
+        let mut failed = false;
+        'rec: loop {
+            let el = started.elapsed().as_secs_f64();
+            if el >= a.secs {
+                break;
+            }
+            let part = rec.dir();
+            if part.is_some() && part != last_part {
+                println!("{el:>8.3}s  part {}", part.as_ref().map_or(String::new(), |p| p.display().to_string()));
+                last_part = part;
+            }
+            let auto = rec.auto_paused_by();
+            if auto != last_auto {
+                match &auto {
+                    Some(r) => println!("{el:>8.3}s  auto pause ({r})"),
+                    None => println!("{el:>8.3}s  auto resume"),
+                }
+                last_auto = auto;
+            }
+            for ev in rx.try_iter() {
+                match ev {
+                    SessionEvent::Hotkey(Hotkey::RecordStop) => break 'rec,
+                    SessionEvent::Hotkey(Hotkey::Pause) => {
+                        if rec.is_paused() { rec.resume() } else { rec.pause() }
+                        println!("{el:>8.3}s  hotkey pause, paused now: {}", rec.is_paused());
+                    }
+                    SessionEvent::Failed(_) => {
+                        print_event(&ev);
+                        failed = true;
+                        break 'rec;
+                    }
+                    other => {
+                        print_event(&other);
+                    }
+                }
+            }
+            if el >= next_progress as f64 {
+                let p = rec.progress();
+                println!("{next_progress:>4}s  rec {:.2}s{}", p.rec_us as f64 / 1e6, if p.paused { "  paused" } else { "" });
+                next_progress += 10;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let report = rec.stop()?;
+        for ev in rx.try_iter() {
+            print_event(&ev);
+        }
+        println!("parts: {}", report.parts.len());
+        for dir in &report.parts {
+            let size = |f: &str| fs::metadata(dir.join(f)).map_or(0, |m| m.len());
+            println!(
+                "  {}  screen.mp4 {:.2} MB  mic.opus {:.2} MB  mic.wav {:.2} MB",
+                dir.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+                size("screen.mp4") as f64 / 1e6,
+                size("mic.opus") as f64 / 1e6,
+                size("mic.wav") as f64 / 1e6
+            );
+        }
+        if !report.not_squeezed.is_empty() {
+            println!("voice kept as WAV in {} part(s)", report.not_squeezed.len());
         }
         if failed {
             return Err(CliError::Shown);

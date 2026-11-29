@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { hotkeyNow, useHotkeys } from "../settings/hotkeyStore";
+import { pausedForLine } from "./allDay";
 import { recorderApi } from "./recorderApi";
 import { useRecLive } from "./recLive";
 import { sessionPresetId, useRecorder } from "./recorderStore";
@@ -100,6 +101,11 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
       onPointerLeave={placed ? undefined : () => setRoom(false)}
     >
       <div className="rb-stack">
+        {rec.pausedFor && (
+          <div className="rb-err rb-note" role="status">
+            {pausedForLine(rec.pausedFor)}
+          </div>
+        )}
         {warning && (
           <div className="rb-err" role="status">
             <Icon name="alert" size={13} />

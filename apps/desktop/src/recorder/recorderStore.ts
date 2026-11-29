@@ -33,6 +33,9 @@ export type Setup = {
   checklist: string;
   /** Log shortcuts (key combos and named keys, never typed text) into events.jsonl. Off by default. */
   logKeys: boolean;
+  /** "All day": 720p at 10 fps in 30 minute parts, voice as Opus, never-record pauses. Off by default.
+   *  The camera, computer sound, key log and checklist are not recorded then. */
+  allDay: boolean;
 };
 
 export const MAX_PRESETS = 9;
@@ -55,6 +58,7 @@ export function defaultSetup(m: Monitor): Setup {
     cameraOn: false,
     checklist: "",
     logKeys: false,
+    allDay: false,
   };
 }
 
@@ -99,6 +103,8 @@ export function loadSetup(storage: Storage, m: Monitor): Setup {
       checklist: typeof o.checklist === "string" ? o.checklist : "",
       // Missing in setups saved before the option existed: the Settings default (off unless he turned it on).
       logKeys: typeof o.logKeys === "boolean" ? o.logKeys : fallback.logKeys,
+      // Missing in setups saved before the option existed: off.
+      allDay: o.allDay === true,
     };
   } catch {
     return fallback;
@@ -154,6 +160,7 @@ const pick = (s: Setup): Setup => ({
   cameraOn: s.cameraOn,
   checklist: s.checklist,
   logKeys: s.logKeys,
+  allDay: s.allDay,
 });
 
 export const useRecorder = create<State>((set, get) => ({
@@ -193,6 +200,8 @@ export type RecordOptions = {
   checklist: string[];
   /** Log shortcuts (recording.rs `RecordOptionsDto.log_keys`). */
   logKeys: boolean;
+  /** "All day" (recording.rs `RecordOptionsDto.all_day`). */
+  allDay: boolean;
 };
 
 /** The session preset id for a setup preset ("1" -> "p1"); Ctrl+n zooms into "pn". */
@@ -207,13 +216,15 @@ export function recordOptions(s: Setup, m: Monitor): RecordOptions {
     mode: s.mode,
     region: { x: Math.round(s.region.x), y: Math.round(s.region.y), w: Math.round(s.region.w), h: Math.round(s.region.h) },
     micId: s.micId,
-    systemAudio: s.systemAudio,
-    cameraId: s.cameraOn ? s.cameraId : null,
+    // "All day" records the screen and the voice only (Rust drops the rest too).
+    systemAudio: s.systemAudio && !s.allDay,
+    cameraId: s.cameraOn && !s.allDay ? s.cameraId : null,
     cursorHidden: s.cursorHidden,
     presets: [...s.presets]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((p) => ({ id: sessionPresetId(p.id), name: p.name, rect: lockAspect(p.rect, OUTPUT_ASPECT, source) })),
-    checklist: splitTopics(s.checklist),
-    logKeys: s.logKeys,
+    checklist: s.allDay ? [] : splitTopics(s.checklist),
+    logKeys: s.logKeys && !s.allDay,
+    allDay: s.allDay,
   };
 }

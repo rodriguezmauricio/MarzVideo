@@ -15,7 +15,8 @@ pub struct Cleaning(Mutex<()>);
 #[tauri::command(async)]
 pub fn audio_clean_mic(app: AppHandle, allowed: State<'_, Allowed>, cleaning: State<'_, Cleaning>, project_dir: String, mic_file: String) -> Result<String, String> {
     let dir = checked(&allowed, &project_dir)?;
-    if mic_file != "mic.wav" {
+    // `mic.opus`: a closed "All day" part (FFmpeg reads either).
+    if !marz_transcribe::MIC_FILES.contains(&mic_file.as_str()) {
         return Err(format!("unexpected mic file {mic_file}"));
     }
     let ffmpeg = marz_export::tools::find_ffmpeg().map_err(|_| "FFmpeg is missing".to_string())?;

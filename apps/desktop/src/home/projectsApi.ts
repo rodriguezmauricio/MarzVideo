@@ -31,6 +31,8 @@ export interface ProjectsApi {
   thumb?(dir: string): Promise<string>;
   /** A stopped recording whose files could not be finished: the sentence for the warning bar. */
   onRecordingFailed(cb: (text: string) => void): () => void;
+  /** An "All day" recording stopped: the sentence ("All day saved: 3 parts..."). Its parts are new rows. */
+  onAllDayStopped(cb: (text: string) => void): () => void;
   storage: StorageApi;
 }
 
@@ -83,6 +85,10 @@ const tauriApi: ProjectsApi = {
     const p = listen<string>("recorder://stop-failed", (e) => cb(e.payload));
     return () => void p.then((u) => u());
   },
+  onAllDayStopped: (cb) => {
+    const p = listen<string>("recorder://all-day-stopped", (e) => cb(e.payload));
+    return () => void p.then((u) => u());
+  },
   storage: tauriStorage,
 };
 
@@ -110,6 +116,7 @@ function fakeApi(empty: boolean): ProjectsApi {
     },
     openRecorder: async () => {},
     onRecordingFailed: () => () => undefined,
+    onAllDayStopped: () => () => undefined,
     storage: fakeStorage(() => undefined),
   };
 }

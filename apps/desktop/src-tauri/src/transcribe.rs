@@ -63,7 +63,7 @@ pub fn transcribe(app: AppHandle, allowed: State<'_, Allowed>, run: State<'_, Tr
     let dir = checked(&allowed, &project_dir).map_err(TranscribeFailure::Failed)?;
     let text = std::fs::read_to_string(dir.join("project.json")).map_err(|e| TranscribeFailure::Failed(e.to_string()))?;
     let (file, offset_us) = mic_track(&text).ok_or(TranscribeFailure::NoMic)?;
-    if file != "mic.wav" {
+    if !marz_transcribe::MIC_FILES.contains(&file.as_str()) {
         return Err(TranscribeFailure::Failed(format!("unexpected mic file {file}")));
     }
     let mic = dir.join(&file);

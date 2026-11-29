@@ -108,6 +108,8 @@ html.bar-page #root { height: 100%; display: flex; flex-direction: column; justi
 .rb-chips { display: flex; align-items: stretch; gap: 8px; }
 .rb-keys { color: var(--paper); gap: 10px; cursor: pointer; }
 .rb-keys:disabled { cursor: default; }
+/* All day size line: the chip in paper text, no switch (DESIGN-SYSTEM.md "All day"). */
+.rb-size { color: var(--paper); }
 .rec-ov.recording .rb-wrap { pointer-events: auto; }
 .rr-bar { gap: 10px; padding: 10px; }
 .rr-time { display: flex; align-items: center; gap: 10px; padding: 0 14px 0 6px; }

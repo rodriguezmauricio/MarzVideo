@@ -77,6 +77,10 @@ pub struct RecordOptions {
     pub presets: Vec<ZoomPreset>,
     /// FFmpeg encoder name; None probes (nvenc, amf, qsv, then libx264).
     pub encoder: Option<String>,
+    /// "All day": the screen at `ffmpeg::ALL_DAY_FPS` scaled to fit 1280 x 720 (`all_day_screen_args`),
+    /// no camera, no computer sound, no key log (`fps`, `camera_id`, `system_audio` and `log_keys`
+    /// are ignored). The marker says so, so recovery squeezes the mic. `all_day::AllDay` rolls parts.
+    pub all_day: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -374,7 +378,15 @@ impl Session {
     /// Start recording. Returns once t0 is taken and `Recording` was emitted.
     pub fn start(opts: RecordOptions, on_event: Box<dyn Fn(SessionEvent) + Send + Sync>) -> Result<Session, CaptureError> {
         let on_event: OnEvent = Arc::from(on_event);
+        let mut opts = opts;
+        if opts.all_day {
+            opts.fps = ffmpeg::ALL_DAY_FPS;
+            opts.camera_id = None;
+            opts.system_audio = false;
+            opts.log_keys = false;
+        }
         set_dpi_awareness();
+        super::keep_com_alive();
         if opts.fps == 0 || opts.fps > 240 {
             return Err(CaptureError::User("Pick a frame rate between 1 and 240.".into()));
         }
@@ -413,13 +425,19 @@ impl Session {
             cursor_hidden: opts.cursor_hidden,
             presets: opts.presets.clone(),
             zooms: Vec::new(),
+            all_day: opts.all_day,
         };
         or_abort!(p, project::write_crash_marker(&dir, &meta));
 
         // FFmpeg.
         let ffmpeg_path = or_abort!(p, ffmpeg::find_ffmpeg());
         let encoder_name = opts.encoder.clone().unwrap_or_else(|| ffmpeg::probe_encoder(&ffmpeg_path));
-        let args = ffmpeg::screen_args(&encoder_name, w, h, fps, &dir.join("screen.mp4"));
+        let screen_out = dir.join("screen.mp4");
+        let args = if opts.all_day {
+            ffmpeg::all_day_screen_args(&encoder_name, w, h, fps, &screen_out)
+        } else {
+            ffmpeg::screen_args(&encoder_name, w, h, fps, &screen_out)
+        };
         let encoder = or_abort!(p, ScreenEncoder::spawn(&ffmpeg_path, &args));
         let ffmpeg_pid = encoder.id();
         p.encoder = Some(encoder);

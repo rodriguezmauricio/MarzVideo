@@ -53,6 +53,10 @@ pub struct RecordOptionsDto {
     /// The AI checklist topics, one per entry. Missing from older pages: none.
     #[serde(default)]
     pub checklist: Vec<String>,
+    /// "All day": 720p at 10 fps in 30 minute parts, voice squeezed to Opus, never-record pauses.
+    /// No camera, computer sound, key log or checklist then. Missing from older pages: off.
+    #[serde(default)]
+    pub all_day: bool,
 }
 
 /// The checked options.
@@ -66,6 +70,7 @@ pub struct Plan {
     pub log_keys: bool,
     pub presets: Vec<ZoomPreset>,
     pub checklist: Vec<marz_capture::events::ChecklistTopic>,
+    pub all_day: bool,
 }
 
 /// The session preset id for hotkey Ctrl+n.
@@ -105,7 +110,8 @@ pub fn plan(dto: RecordOptionsDto) -> Result<Plan, String> {
     }
     presets.sort_by(|a, b| a.id.cmp(&b.id));
     let checklist = crate::checklist::topics(&dto.checklist);
-    Ok(Plan { region, mic_id: dto.mic_id, system_audio: dto.system_audio, camera_id: dto.camera_id, cursor_hidden: dto.cursor_hidden, log_keys: dto.log_keys, presets, checklist })
+    let plan = Plan { region, mic_id: dto.mic_id, system_audio: dto.system_audio, camera_id: dto.camera_id, cursor_hidden: dto.cursor_hidden, log_keys: dto.log_keys, presets, checklist, all_day: dto.all_day };
+    Ok(if plan.all_day { Plan { system_audio: false, camera_id: None, log_keys: false, checklist: Vec::new(), ..plan } } else { plan })
 }
 
 /// `<stamp> Recording`, then `<stamp> Recording 2`, `3`, ... while `taken` says the name is used.
@@ -155,6 +161,10 @@ pub struct RecState {
     pub checklist: Vec<crate::checklist::CheckItem>,
     /// Why the topics cannot tick by listening ("No microphone"), or None.
     pub checklist_note: Option<String>,
+    /// An "All day" recording (parts, voice squeezed, never-record pauses).
+    pub all_day: bool,
+    /// The never-record rule that paused it now ("bank", "1Password"), or None.
+    pub paused_for: Option<String>,
 }
 
 /// One live drawing change from the overlay. Points and width are physical pixels from the
@@ -216,6 +226,20 @@ pub enum Shutdown {
     Busy,
     /// The recording was stopped: its folder, or why the files could not be finished.
     Stopped(Result<String, String>),
+    /// An "All day" recording was stopped: how many parts it saved. Home shows, no editor and no
+    /// AI pass (a day of parts would spend his Claude quota on every one).
+    AllDayStopped(Result<usize, String>),
+}
+
+/// Sent to the main window after an "All day" stop, with the sentence for Home.
+pub const ALL_DAY_STOPPED_EVENT: &str = "recorder://all-day-stopped";
+
+/// The Home sentence after an "All day" stop.
+pub fn all_day_saved(parts: usize) -> String {
+    match parts {
+        1 => "All day saved: 1 part. Raw files stay on this laptop.".into(),
+        n => format!("All day saved: {n} parts. Raw files stay on this laptop."),
+    }
 }
 
 /// What the start, stop and failure paths share, all under one lock, so they cannot race: the
@@ -382,6 +406,7 @@ pub fn stop_recording(app: tauri::AppHandle) -> Result<String, String> {
     }
     match crate::recorder::close_all(&app) {
         Shutdown::Stopped(r) => r,
+        Shutdown::AllDayStopped(r) => r.map(all_day_saved),
         Shutdown::Busy => Err("The recording is already stopping.".into()),
         Shutdown::Nothing => Err(NOT_RECORDING.into()),
     }
@@ -400,7 +425,8 @@ mod imp {
     use marz_capture::events::LAYOUTS;
     use marz_capture::win::input::{self, Hotkey, InputHandle, InputShared};
     use marz_capture::win::new_clock;
-    use marz_capture::win::session::{RecordOptions, Session, SessionEvent};
+    use marz_capture::win::all_day::{AllDay, AllDayOptions};
+    use marz_capture::win::session::{Progress, RecordOptions, Session, SessionEvent};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
     use std::thread;
@@ -410,8 +436,109 @@ mod imp {
     const FPS: u32 = 60;
     const TICK: Duration = Duration::from_millis(250);
 
+    /// A normal take, or an "All day" recording made of parts (calls go to the running part).
+    enum Rec {
+        Take(Box<Session>),
+        AllDay(AllDay),
+    }
+
+    impl Rec {
+        fn progress(&self) -> Progress {
+            match self {
+                Rec::Take(s) => s.progress(),
+                Rec::AllDay(a) => a.progress(),
+            }
+        }
+        fn is_paused(&self) -> bool {
+            match self {
+                Rec::Take(s) => s.is_paused(),
+                Rec::AllDay(a) => a.is_paused(),
+            }
+        }
+        fn pause(&self) {
+            match self {
+                Rec::Take(s) => s.pause(),
+                Rec::AllDay(a) => a.pause(),
+            }
+        }
+        fn resume(&self) {
+            match self {
+                Rec::Take(s) => s.resume(),
+                Rec::AllDay(a) => a.resume(),
+            }
+        }
+        fn is_mic_muted(&self) -> bool {
+            match self {
+                Rec::Take(s) => s.is_mic_muted(),
+                Rec::AllDay(a) => a.is_mic_muted(),
+            }
+        }
+        fn set_mic_muted(&self, m: bool) {
+            match self {
+                Rec::Take(s) => s.set_mic_muted(m),
+                Rec::AllDay(a) => a.set_mic_muted(m),
+            }
+        }
+        fn cursor_hidden(&self, h: bool) {
+            match self {
+                Rec::Take(s) => s.cursor_hidden(h),
+                Rec::AllDay(a) => a.cursor_hidden(h),
+            }
+        }
+        /// The never-record rule pausing an "All day" recording now.
+        fn auto_paused_by(&self) -> Option<String> {
+            match self {
+                Rec::Take(_) => None,
+                Rec::AllDay(a) => a.auto_paused_by(),
+            }
+        }
+        /// Run `f` on the session that logs events now (the running part for "All day").
+        fn with<R>(&self, f: impl FnOnce(&Session) -> R) -> Option<R> {
+            match self {
+                Rec::Take(s) => Some(f(s)),
+                Rec::AllDay(a) => a.with_part(f),
+            }
+        }
+        fn zoom(&self, id: Option<&str>) {
+            self.with(|s| s.zoom(id));
+        }
+        fn layout(&self, name: &str) {
+            self.with(|s| s.layout(name));
+        }
+        fn draw_add(&self, id: &str, ago_us: i64, stroke: &marz_capture::events::DrawStroke) {
+            self.with(|s| s.draw_add(id, ago_us, stroke));
+        }
+        fn draw_remove(&self, id: &str) {
+            self.with(|s| s.draw_remove(id));
+        }
+        fn draw_clear(&self) {
+            self.with(Session::draw_clear);
+        }
+        fn set_preset_rect(&self, id: &str, rect: NormRect) {
+            self.with(|s| s.set_preset_rect(id, rect));
+        }
+        fn checklist_list(&self, items: &[marz_capture::events::ChecklistTopic]) {
+            self.with(|s| s.checklist_list(items));
+        }
+        fn checklist_tick(&self, id: &str, at_us: i64, by: &str) {
+            self.with(|s| s.checklist_tick(id, at_us, by));
+        }
+        fn rec_us(&self) -> Option<i64> {
+            self.with(Session::rec_us).flatten()
+        }
+        fn mic_first_rec_us(&self) -> Option<i64> {
+            self.with(Session::mic_first_rec_us).flatten()
+        }
+        fn dir(&self) -> std::path::PathBuf {
+            match self {
+                Rec::Take(s) => s.dir().to_path_buf(),
+                Rec::AllDay(a) => a.dir().unwrap_or_default(),
+            }
+        }
+    }
+
     struct Live {
-        session: Session,
+        session: Rec,
         presets: Vec<String>,
         active: Option<String>,
         mic: bool,
@@ -478,6 +605,8 @@ mod imp {
             cursor_baked: false,
             checklist: l.checklist.clone(),
             checklist_note: l.checklist_note.clone(),
+            all_day: matches!(l.session, Rec::AllDay(_)),
+            paused_for: l.session.auto_paused_by(),
         }
     }
 
@@ -609,7 +738,7 @@ mod imp {
             None
         } else {
             session.checklist_list(&topics);
-            Some(checklist_listen(app, mic, session.dir(), &topics))
+            Some(checklist_listen(app, mic, &session.dir(), &topics))
         };
         if cfg!(debug_assertions) && let Some(Err(note)) = &listen {
             eprintln!("[checklist] not listening: {note}");
@@ -705,13 +834,14 @@ mod imp {
     }
 
     /// Build the options and start the engine: the session, its preset ids and the mic flag.
-    fn open_session(app: &AppHandle, attempt: u64, plan: Plan) -> Result<(Session, Vec<String>, bool), String> {
+    fn open_session(app: &AppHandle, attempt: u64, plan: Plan) -> Result<(Rec, Vec<String>, bool), String> {
         let mon = crate::recorder::current_monitor(app)?;
         crate::recorder::stop_meter(app); // the session opens the same mic
         let out_dir = crate::projects::default_dir(app)?;
         let name = recording_name(&local_stamp(), |n| out_dir.join(format!("{n}.marz")).exists());
         let presets: Vec<String> = plan.presets.iter().map(|p| p.id.clone()).collect();
         let mic = plan.mic_id.is_some();
+        let all_day = plan.all_day;
         let opts = RecordOptions {
             out_dir,
             name,
@@ -725,6 +855,7 @@ mod imp {
             log_keys: plan.log_keys,
             presets: plan.presets,
             encoder: None,
+            all_day,
         };
 
         disarm_setup_keys(app); // the session registers the same keys
@@ -748,7 +879,27 @@ mod imp {
                 let _ = thread::Builder::new().name("marz-failed".into()).spawn(move || failed(&app, attempt, m));
             }
         });
-        let session = Session::start(opts, on_event).map_err(|e| e.to_string())?;
+        let session = if all_day {
+            let rules = crate::settings::load(app).never_record.unwrap_or_else(marz_capture::privacy::default_rules);
+            let day = AllDayOptions {
+                base: opts,
+                // Debug builds: `MARZ_ALLDAY_PART_SECS` shortens the parts for checks.
+                part_secs: std::env::var("MARZ_ALLDAY_PART_SECS")
+                    .ok()
+                    .filter(|_| cfg!(debug_assertions))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(marz_capture::allday::PART_SECS),
+                rules,
+                min_free_bytes: marz_capture::allday::MIN_FREE_BYTES,
+                part_name: std::sync::Arc::new(|dir: &std::path::Path| {
+                    marz_capture::allday::part_name(&local_stamp(), |n| dir.join(format!("{n}.marz")).exists())
+                }),
+                front_feed: None,
+            };
+            Rec::AllDay(AllDay::start(day, on_event).map_err(|e| e.to_string())?)
+        } else {
+            Rec::Take(Box::new(Session::start(opts, on_event).map_err(|e| e.to_string())?))
+        };
         Ok((session, presets, mic))
     }
 
@@ -767,23 +918,31 @@ mod imp {
     fn after_failure(app: &AppHandle, live: Live, msg: String) {
         let st = state(app);
         st.generation.fetch_add(1, Ordering::SeqCst);
-        let res = finish(app, live);
+        let how = finish(app, live);
         lock(&st.slot).stop_done();
         if is_open(app) {
             arm_setup_keys(app);
             emit_state(app);
             let _ = app.emit_to(BAR, FAILED_EVENT, msg);
         } else {
-            crate::recorder::land(app, &Shutdown::Stopped(res));
+            crate::recorder::land(app, &how);
         }
     }
 
-    /// Stop the session and allow its folder for the editor.
-    fn finish(app: &AppHandle, live: Live) -> Result<String, String> {
-        live.session.stop().map_err(|e| e.to_string()).and_then(|r| {
-            crate::projects::allow_recording(app, &r.dir)?;
-            Ok(r.dir.to_string_lossy().into_owned())
-        })
+    /// Stop the recording and allow its folder (every part of an "All day") for the editor.
+    fn finish(app: &AppHandle, live: Live) -> Shutdown {
+        match live.session {
+            Rec::Take(s) => Shutdown::Stopped((*s).stop().map_err(|e| e.to_string()).and_then(|r| {
+                crate::projects::allow_recording(app, &r.dir)?;
+                Ok(r.dir.to_string_lossy().into_owned())
+            })),
+            Rec::AllDay(a) => Shutdown::AllDayStopped(a.stop().map_err(|e| e.to_string()).and_then(|r| {
+                for dir in &r.parts {
+                    crate::projects::allow_recording(app, dir)?;
+                }
+                Ok(r.parts.len())
+            })),
+        }
     }
 
     fn with_live<R>(app: &AppHandle, f: impl FnOnce(&mut Live) -> R) -> Result<R, String> {
@@ -910,9 +1069,9 @@ mod imp {
             Take::Took(l) => l,
         };
         st.generation.fetch_add(1, Ordering::SeqCst);
-        let res = finish(app, live);
+        let how = finish(app, live);
         lock(&st.slot).stop_done();
-        Shutdown::Stopped(res)
+        how
     }
 }
 
@@ -981,7 +1140,29 @@ mod tests {
             log_keys: false,
             presets,
             checklist: vec![],
+            all_day: false,
         }
+    }
+
+    #[test]
+    fn all_day_drops_camera_sound_keys_and_checklist() {
+        let mut d = dto("full", vec![p("p1", "Code", 0.1)]);
+        d.all_day = true;
+        d.camera_id = Some("cam".into());
+        d.system_audio = true;
+        d.log_keys = true;
+        d.checklist = vec!["Intro".into()];
+        let pl = plan(d).unwrap();
+        assert!(pl.all_day);
+        assert_eq!((pl.camera_id, pl.system_audio, pl.log_keys, pl.checklist.len()), (None, false, false, 0));
+        assert_eq!(pl.mic_id.as_deref(), Some("mic"), "the voice is the point");
+        assert_eq!(pl.presets.len(), 1);
+    }
+
+    #[test]
+    fn all_day_saved_counts_parts() {
+        assert_eq!(all_day_saved(1), "All day saved: 1 part. Raw files stay on this laptop.");
+        assert_eq!(all_day_saved(16), "All day saved: 16 parts. Raw files stay on this laptop.");
     }
 
     fn p(id: &str, name: &str, x: f64) -> PresetDto {

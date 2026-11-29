@@ -74,6 +74,10 @@ MyRecording.marz/
   events.jsonl     input events (recorder-owned, append-only)
   screen.mp4       fragmented MP4, H.264, constant frame rate
   mic.wav          48 kHz PCM
+  mic.opus         instead of mic.wav in a closed "All day" part (2026-11-29): Ogg Opus, mono, 48 kbps, same
+                   timing (pre-skip). `tracks.mic.file` names whichever the take has; readers use that field.
+                   "All day" parts also have a smaller screen.mp4 (fits 1280 x 720, 10 fps) than `source`, like a
+                   proxy: crops scale by the media's own size. See docs/superpowers/plans/2026-11-29-all-day.md
   system.wav       optional (2026-11-18): the computer's sound, 48 kHz stereo PCM, starts at t0
   camera.mp4       optional (2026-11-18): the webcam, fragmented MP4, H.264, 30 fps constant
   proxies/         optional (2026-11-19): 720p copies of screen.mp4 and camera.mp4, used when the raw files are removed

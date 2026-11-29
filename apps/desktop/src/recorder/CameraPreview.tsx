@@ -37,7 +37,8 @@ function errorText(e: unknown): string {
 
 export function CameraPreview({ area }: { area: PxRect }) {
   const api = recorderApi();
-  const cameraOn = useRecorder((s) => s.cameraOn);
+  // "All day" records no camera, so its preview goes away too.
+  const cameraOn = useRecorder((s) => s.cameraOn && !s.allDay);
   const cameraId = useRecorder((s) => s.cameraId);
   const recording = useRecLive((l) => l.rec.recording);
   const [cameras, setCameras] = useState<Camera[] | null>(null);

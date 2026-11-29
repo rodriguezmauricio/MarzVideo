@@ -274,6 +274,16 @@ export function Home() {
     [api, refresh],
   );
 
+  // An "All day" stop lands here (no editor): its sentence, and the new parts in the list.
+  useEffect(
+    () =>
+      api.onAllDayStopped((text) => {
+        setWarning(text);
+        void refresh();
+      }),
+    [api, refresh],
+  );
+
   const newRecording = useCallback(() => void api.openRecorder().catch((err) => setWarning(message(err))), [api]);
 
   useEffect(() => {

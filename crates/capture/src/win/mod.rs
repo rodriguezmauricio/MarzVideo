@@ -23,9 +23,11 @@
 //! Warnings are user-facing sentences sent on a [`Warnings`] channel; the session forwards them as
 //! `SessionEvent::Warning`. A warning never stops the recording.
 
+pub mod all_day;
 pub mod camera;
 pub mod cursor;
 pub mod exclude;
+pub mod foreground;
 pub mod input;
 pub mod mic;
 pub mod monitors;
@@ -52,6 +54,19 @@ pub fn new_clock() -> SharedClock {
 /// Recording time for a QPC timestamp, or None before t0, while paused, or before the clock is set.
 pub(crate) fn rec_hns(clock: &SharedClock, qpc_hns: i64) -> Option<i64> {
     clock.lock().ok()?.as_ref()?.rec_hns(qpc_hns)
+}
+
+/// Keep the process's multithreaded COM apartment alive for good. The screen capture runs WinRT
+/// on its own thread and leaves that apartment when it stops; in a process with no other COM
+/// thread (the CLI, the "All day" runner) the apartment was then torn down and the next capture
+/// crashed the process inside WinRT (a second `Session::start` in one process, 29 Nov). The app
+/// never saw it because its webview keeps COM up. Safe to call more than once.
+pub fn keep_com_alive() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // The cookie is never released: the apartment lives as long as the process.
+        let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+    });
 }
 
 /// Per-monitor DPI awareness v2 for the whole process, so monitor sizes, origins and cursor

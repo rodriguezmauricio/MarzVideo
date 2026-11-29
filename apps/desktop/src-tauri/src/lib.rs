@@ -115,6 +115,8 @@ pub fn run() {
             settings::settings_use_drive,
             settings::settings_set_hotkeys,
             settings::settings_set_onboarding,
+            settings::settings_never_record,
+            settings::settings_set_never_record,
             settings::settings_devices,
             settings::settings_meter,
             settings::ai_status,

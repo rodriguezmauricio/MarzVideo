@@ -10,7 +10,7 @@ pub mod transcript;
 pub mod whisper;
 
 pub use models::{ModelStatus, model_dir, model_status};
-pub use run::{TranscribeError, plan_sections, run_transcription};
+pub use run::{MIC_FILES, TranscribeError, plan_sections, run_transcription};
 pub use sections::split_sections;
 pub use transcript::{MicStamp, Section, Transcript, Word, mic_stamp, transcript_is_current, write_transcript};
 pub use whisper::{FILLER_PROMPT, find_whisper, parse_whisper_json, whisper_args};

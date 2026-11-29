@@ -19,6 +19,8 @@ const SYSTEM_BLOCK_BYTES: u64 = 4;
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecoverReport {
     pub duration_us: i64,
+    /// "All day" parts only: whether `mic.wav` became `mic.opus` (false: the WAV is kept and plays).
+    pub mic_squeezed: Option<bool>,
 }
 
 /// True when the marker is present and `project.json` is not.
@@ -63,7 +65,12 @@ pub fn recover(dir: &Path, ffprobe: &Path) -> Result<RecoverReport, CaptureError
 
     write_project_json(dir, &meta)?;
     std::fs::remove_file(dir.join(CRASH_MARKER))?;
-    Ok(RecoverReport { duration_us })
+    // An "All day" part gets the same voice squeeze a closed part gets. Best effort: if it fails,
+    // the project still names the WAV and plays.
+    let mic_squeezed = meta.all_day.then(|| {
+        crate::ffmpeg::find_ffmpeg().is_ok_and(|ff| matches!(crate::squeeze::squeeze_mic(dir, &ff, ffprobe), Ok(crate::squeeze::Squeezed::Done)))
+    });
+    Ok(RecoverReport { duration_us, mic_squeezed })
 }
 
 /// Length of a truncated fragmented MP4: the last packet's time plus one frame. The container
@@ -153,7 +160,24 @@ mod tests {
             cursor_hidden: false,
             presets: vec![ZoomPreset { id: "p1".into(), name: "Editor".into(), rect: NormRect { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } }],
             zooms: vec![],
+            all_day: false,
         }
+    }
+
+    /// A killed "All day" part comes back with its mic squeezed to `mic.opus`.
+    #[test]
+    fn recovers_an_all_day_part_with_opus() {
+        let Some((dir, ffprobe)) = killed_folder("recover-allday", Some(3)) else { return };
+        let mut meta = start_meta(true);
+        meta.all_day = true;
+        write_crash_marker(&dir, &meta).unwrap();
+        let report = recover(&dir, &ffprobe).unwrap();
+        assert_eq!(report.mic_squeezed, Some(true));
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
+        assert_eq!(v["tracks"]["mic"]["file"], "mic.opus");
+        assert!(v.get("allDay").is_none() && v.get("all_day").is_none(), "no new project.json field");
+        assert!(!dir.join("mic.wav").exists());
+        assert!(dir.join("mic.opus").exists());
     }
 
     fn wav_with_zero_sizes(data_bytes: usize) -> Vec<u8> {
@@ -303,7 +327,7 @@ mod tests {
 
         // Killed before the first camera fragment: the file has no packets, so the track goes.
         let Some((dir, ffprobe)) = killed_folder("recover-camera-empty", None) else { return };
-        std::fs::write(dir.join("camera.mp4"), b"   ftypisom").unwrap();
+        std::fs::write(dir.join("camera.mp4"), b"\0\0\0\x18ftypisom").unwrap();
         write_crash_marker(&dir, &meta).unwrap();
         recover(&dir, &ffprobe).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();

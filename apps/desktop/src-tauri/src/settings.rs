@@ -44,6 +44,9 @@ pub struct Stored {
     /// The AI provider (`provider.rs`). Never the API key: that is in Credential Manager.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<crate::provider::AiConfig>,
+    /// "All day" never-record rules (apps and title words). None: the built-in list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_record: Option<marz_capture::privacy::NeverRecord>,
     /// Keys a later build wrote: kept as they are.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -218,6 +221,36 @@ pub fn only_rebound(overrides: &BTreeMap<String, String>) -> BTreeMap<String, St
         })
         .map(|(a, b)| (a.clone(), b.clone()))
         .collect()
+}
+
+/// The "All day" never-record rules in force (the saved ones, else the built-in list).
+#[tauri::command(async)]
+pub fn settings_never_record(app: AppHandle) -> marz_capture::privacy::NeverRecord {
+    load(&app).never_record.unwrap_or_else(marz_capture::privacy::default_rules)
+}
+
+/// Save the never-record rules: one entry per app or word, trimmed, empty ones and repeats dropped.
+/// Used from the next "All day" recording.
+#[tauri::command(async)]
+pub fn settings_set_never_record(app: AppHandle, rules: marz_capture::privacy::NeverRecord) -> Result<marz_capture::privacy::NeverRecord, String> {
+    let clean = clean_rules(rules);
+    update(&app, |s| s.never_record = Some(clean.clone()))?;
+    Ok(clean)
+}
+
+/// Trim every entry and drop empty ones and repeats (ignoring case), keeping the order.
+pub fn clean_rules(r: marz_capture::privacy::NeverRecord) -> marz_capture::privacy::NeverRecord {
+    let tidy = |v: Vec<String>| {
+        let mut out: Vec<String> = Vec::new();
+        for x in v {
+            let t = x.trim().to_string();
+            if !t.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&t)) {
+                out.push(t);
+            }
+        }
+        out
+    };
+    marz_capture::privacy::NeverRecord { apps: tidy(r.apps), words: tidy(r.words) }
 }
 
 #[tauri::command(async)]

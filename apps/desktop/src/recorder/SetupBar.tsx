@@ -8,10 +8,14 @@ import { hotkeyNow, useHotkeys } from "../settings/hotkeyStore";
 import { matchesCombo } from "../settings/hotkeyMap";
 import { NO_FFMPEG, NO_MIC, recorderApi, type BarInfo } from "./recorderApi";
 import { useRecLive } from "./recLive";
+import { allDaySizeLine } from "./allDay";
 import { currentSetup, recordOptions, useRecorder } from "./recorderStore";
 import { captureSize, FPS_CAPPED, fpsCapped, meterLit, METER_BARS } from "./regionMath";
 
 const BAR_HEIGHTS = [8, 11, 14, 17];
+
+const ALL_DAY_TIP =
+  "Records the screen at 720p and your voice for hours, in 30 minute parts. Pauses by itself while a bank, password or chat window is in front (Settings, Never record). Files stay on this laptop.";
 
 type Phase = "setup" | "starting";
 
@@ -49,7 +53,7 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
   const micId = mic?.id ?? null;
   const cameras = info?.cameras ?? [];
   const camera = cameras.find((c) => c.id === s.cameraId) ?? cameras[0] ?? null;
-  const cameraOn = s.cameraOn && camera !== null;
+  const cameraOn = s.cameraOn && camera !== null && !s.allDay;
 
   // The meter follows the picked mic during setup. Each start replaces the running meter in Rust
   // (serialized there), so the cleanup only drops a stale result; it does not send a stop that
@@ -81,7 +85,8 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
   const blocked = !info || !info.ffmpeg || regionError !== null;
   // A fact, not an error: above 2560 x 1440 the engine records at 30 fps. An error takes its place.
   const size = captureSize(s.mode, s.region, api.monitor);
-  const note = !error && fpsCapped(size.width, size.height) ? `${FPS_CAPPED}.` : null;
+  // "All day" records at 10 fps, so the 30 fps cap never applies there.
+  const note = !error && !s.allDay && fpsCapped(size.width, size.height) ? `${FPS_CAPPED}.` : null;
 
   const record = async () => {
     if (phase !== "setup" || blocked) return;
@@ -150,7 +155,7 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
             {note}
           </div>
         )}
-        {listOpen && phase === "setup" && <ChecklistPanel close={() => setListOpen(false)} />}
+        {listOpen && phase === "setup" && !s.allDay && <ChecklistPanel close={() => setListOpen(false)} />}
         {/* A press on the bar's empty parts drags the bar window. */}
         <div ref={barRef} className="rb-bar" onPointerDown={(e) => e.button === 0 && e.target === e.currentTarget && api.dragBar()}>
           <div className="rb-mic">
@@ -202,7 +207,7 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
               role="switch"
               aria-label="Record the camera"
               aria-checked={cameraOn}
-              disabled={!camera || phase !== "setup"}
+              disabled={!camera || phase !== "setup" || s.allDay}
               onClick={() => s.update({ cameraOn: !s.cameraOn, cameraId: camera?.id ?? null })}
             >
               <i className={`rtg${!camera ? " off" : cameraOn ? " on" : ""}`}>{camera && <i />}</i>
@@ -213,13 +218,13 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
             type="button"
             className="rb-cursor"
             role="switch"
-            aria-checked={s.systemAudio}
-            disabled={phase !== "setup"}
+            aria-checked={s.systemAudio && !s.allDay}
+            disabled={phase !== "setup" || s.allDay}
             onClick={() => s.update({ systemAudio: !s.systemAudio })}
           >
             <Icon name="speaker" size={16} />
             Computer sound
-            <i className={`rtg${s.systemAudio ? " on" : ""}`}>
+            <i className={`rtg${s.systemAudio && !s.allDay ? " on" : ""}`}>
               <i />
             </i>
           </button>
@@ -237,7 +242,7 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
               <i />
             </i>
           </button>
-          <ChecklistButton open={listOpen && phase === "setup"} toggle={() => setListOpen(!listOpen)} disabled={phase !== "setup"} />
+          <ChecklistButton open={listOpen && phase === "setup" && !s.allDay} toggle={() => setListOpen(!listOpen)} disabled={phase !== "setup" || s.allDay} />
           <button type="button" className={`rb-rec${phase === "starting" ? " starting" : ""}`} disabled={phase !== "setup" || blocked} onClick={() => void record()}>
             <Icon name="dot" size={16} />
             {phase === "starting" ? "Starting..." : "Record"}
@@ -255,17 +260,38 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
           type="button"
           className="rb-chip rb-keys"
           role="switch"
-          aria-checked={s.logKeys}
-          disabled={phase !== "setup"}
+          aria-checked={s.logKeys && !s.allDay}
+          disabled={phase !== "setup" || s.allDay}
           data-tip={KEYS_PRIVACY}
           onClick={() => s.update({ logKeys: !s.logKeys })}
         >
           <Icon name="keys" size={13} />
           Log shortcuts
-          <i className={`rtg${s.logKeys ? " on" : ""}`}>
+          <i className={`rtg${s.logKeys && !s.allDay ? " on" : ""}`}>
             <i />
           </i>
         </button>
+        {/* All day: a life log of screen and voice. Chip line too: the bar is full at 1440 wide. */}
+        <button
+          type="button"
+          className="rb-chip rb-keys"
+          role="switch"
+          aria-checked={s.allDay}
+          disabled={phase !== "setup"}
+          data-tip={ALL_DAY_TIP}
+          onClick={() => s.update({ allDay: !s.allDay })}
+        >
+          <Icon name="clock" size={13} />
+          All day
+          <i className={`rtg${s.allDay ? " on" : ""}`}>
+            <i />
+          </i>
+        </button>
+        {s.allDay && (
+          <div className="rb-chip rb-size" role="status">
+            {allDaySizeLine(size.width, size.height, mics.length > 0)}
+          </div>
+        )}
       </div>
     </div>
   );

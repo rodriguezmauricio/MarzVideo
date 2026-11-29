@@ -23,6 +23,8 @@ function fakeSetup(): Setup {
       ? "Pricing page\nRefunds and cancellations\nShow the export button\nAnnual plan discount for teams with more than ten seats"
       : "",
     logKeys: new URLSearchParams(window.location.search).has("keys"),
+    // `?fake&allday` shows the All day switch on with its size line.
+    allDay: new URLSearchParams(window.location.search).has("allday"),
   };
 }
 

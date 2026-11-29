@@ -136,7 +136,10 @@ fn tail(bytes: &[u8]) -> String {
     s[start..].to_string()
 }
 
-/// Transcribes `<dir>/mic.wav` and writes `<dir>/transcript.json`.
+/// The mic files a project may hold, in the order they are looked for.
+pub const MIC_FILES: [&str; 2] = ["mic.wav", "mic.opus"];
+
+/// Transcribes `<dir>/mic.wav` (or an "All day" part's `mic.opus`) and writes `<dir>/transcript.json`.
 ///
 /// FFmpeg writes a 16 kHz mono copy into a fresh folder under `tmp`; that folder is deleted at the
 /// end. Whisper runs once per section with `-l auto`. `mic_offset_us` (`tracks.mic.offsetUs`) maps
@@ -154,17 +157,17 @@ pub fn run_transcription(
     progress: &mut dyn FnMut(f32),
     cancel: &AtomicBool,
 ) -> Result<Transcript, TranscribeError> {
-    let mic = dir.join("mic.wav");
-    if !mic.is_file() {
+    // A normal take has `mic.wav`; a closed "All day" part has `mic.opus` (FFmpeg decodes either).
+    let Some(mic) = MIC_FILES.iter().map(|f| dir.join(f)).find(|p| p.is_file()) else {
         return Err(TranscribeError::NoMic);
-    }
+    };
     if !whisper.is_file() {
         return Err(TranscribeError::NoWhisper);
     }
     if !model.is_file() || vad.is_some_and(|v| !v.is_file()) {
         return Err(TranscribeError::NoModel);
     }
-    let stamp = mic_stamp(&mic).map_err(|e| TranscribeError::Failed(format!("cannot read mic.wav: {e}")))?;
+    let stamp = mic_stamp(&mic).map_err(|e| TranscribeError::Failed(format!("cannot read {}: {e}", mic.display())))?;
 
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let work = TempDir(tmp.join(format!("marz-transcribe-{}-{nanos}", std::process::id())));
@@ -365,6 +368,51 @@ mod tests {
     fn errors_read_as_sentences() {
         assert_eq!(TranscribeError::NoWhisper.to_string(), "Whisper is missing. Install it or set MARZ_WHISPER.");
         assert_eq!(TranscribeError::Failed("x".into()).to_string(), "Transcription failed: x");
+    }
+
+    /// An "All day" part: the same 60 s of his voice squeezed to `mic.opus` (48 kbps) transcribes too,
+    /// with about as many words as the WAV. Needs the same spike files as the test below.
+    #[test]
+    #[ignore]
+    fn real_whisper_reads_an_all_day_opus() {
+        let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return };
+        let spike = local.join("MarzSpike");
+        let whisper = std::env::var_os("MARZ_WHISPER").map(PathBuf::from).unwrap_or_else(|| spike.join("cuda").join("Release").join("whisper-cli.exe"));
+        let model = spike.join("models").join(crate::models::MAIN_MODEL.name);
+        let vad = spike.join("models").join(crate::models::VAD_MODEL.name);
+        let source = spike.join("out").join("t1935.wav");
+        if ![&whisper, &model, &vad, &source].iter().all(|p| p.is_file()) {
+            eprintln!("skipped: spike files missing");
+            return;
+        }
+        let (rate, pcm) = read_wav_mono16(&source).unwrap();
+        let slice = slice_pcm(&pcm, rate, (30_000_000, 90_000_000));
+        let cancel = AtomicBool::new(false);
+        let words = |opus: bool| {
+            let dir = temp_dir(if opus { "real-opus" } else { "real-wav" });
+            let tmp = temp_dir(if opus { "real-opus-tmp" } else { "real-wav-tmp" });
+            write_wav_mono16(&dir.join("mic.wav"), rate, slice).unwrap();
+            if opus {
+                let ok = std::process::Command::new("ffmpeg")
+                    .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                    .arg(dir.join("mic.wav"))
+                    .args(["-ac", "1", "-c:a", "libopus", "-b:a", "48k", "-application", "audio", "-f", "ogg"])
+                    .arg(dir.join("mic.opus"))
+                    .status()
+                    .unwrap();
+                assert!(ok.success());
+                fs::remove_file(dir.join("mic.wav")).unwrap();
+            }
+            let t = run_transcription(&dir, 0, &whisper, &model, Some(&vad), Path::new("ffmpeg"), &tmp, &mut |_| {}, &cancel).unwrap();
+            let mic = dir.join(if opus { "mic.opus" } else { "mic.wav" });
+            assert!(crate::transcript::transcript_is_current(&dir, &mic));
+            t.words
+        };
+        let (wav, opus) = (words(false), words(true));
+        eprintln!("words: wav {}, opus {}", wav.len(), opus.len());
+        assert!(opus.len() as f64 >= wav.len() as f64 * 0.9, "opus lost words: {} vs {}", opus.len(), wav.len());
+        let same = opus.iter().filter(|w| wav.iter().any(|v| v.text == w.text)).count();
+        assert!(same as f64 >= opus.len() as f64 * 0.9, "opus words differ: {same} of {}", opus.len());
     }
 
     /// The real thing on this laptop: whisper.cpp CUDA build and the spike models in

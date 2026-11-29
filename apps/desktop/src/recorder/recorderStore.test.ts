@@ -86,6 +86,7 @@ describe("recordOptions", () => {
     cameraOn: true,
     checklist: "  Pricing page\n\nRefunds  ",
     logKeys: true,
+    allDay: false,
   });
 
   it("sends Log shortcuts; an older saved setup reads it as off", () => {

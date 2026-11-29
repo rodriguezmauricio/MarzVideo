@@ -319,8 +319,11 @@ pub(crate) fn land(app: &AppHandle, how: &Shutdown) {
         Shutdown::Stopped(Ok(dir)) => {
             let _ = main.emit_to("main", crate::recording::OPEN_EVENT, dir);
         }
-        Shutdown::Stopped(Err(_)) => {
+        Shutdown::Stopped(Err(_)) | Shutdown::AllDayStopped(Err(_)) => {
             let _ = main.emit_to("main", crate::recording::STOP_FAILED_EVENT, crate::recording::STOP_FAILED);
+        }
+        Shutdown::AllDayStopped(Ok(n)) => {
+            let _ = main.emit_to("main", crate::recording::ALL_DAY_STOPPED_EVENT, crate::recording::all_day_saved(*n));
         }
         _ => {}
     }

@@ -72,6 +72,10 @@ pub struct ProjectMeta {
     pub cursor_hidden: bool,
     pub presets: Vec<ZoomPreset>,
     pub zooms: Vec<Value>,
+    /// An "All day" part: 720p at 10 fps, the mic becomes `mic.opus` once the part is closed (or
+    /// recovered). Only in the crash marker; `project.json` has no such field. Missing in older markers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day: bool,
 }
 
 /// Ease length for live zooms, both ways.
@@ -137,7 +141,7 @@ pub fn project_json(meta: &ProjectMeta) -> Value {
 
 /// Write `text` to `dir/name` through `name.tmp` and a rename, so a crash never leaves a
 /// half-written file under the real name.
-fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+pub fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     let mut file = File::create(&tmp)?;
     file.write_all(text.as_bytes())?;
@@ -218,6 +222,7 @@ mod tests {
             cursor_hidden: false,
             presets,
             zooms,
+            all_day: false,
         }
     }
 

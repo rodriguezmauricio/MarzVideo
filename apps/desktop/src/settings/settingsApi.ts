@@ -38,6 +38,14 @@ export type TestResult = { ok: boolean; text: string };
 
 export type Device = { id: string; name: string; default?: boolean };
 export type Devices = { mics: Device[]; cameras: Device[] };
+/** "All day" never-record rules (crates/capture/src/privacy.rs `NeverRecord`). */
+export type NeverRecord = { apps: string[]; words: string[] };
+
+/** The engine's built-in list (privacy.rs `default_rules`), for the browser fake. */
+export const DEFAULT_NEVER_RECORD: NeverRecord = {
+  apps: ["1Password", "Bitwarden", "KeePass", "KeePassXC", "Dashlane", "LastPass", "CredentialUIBroker", "WhatsApp", "Signal", "Messenger"],
+  words: ["bank", "banking", "revolut", "paypal", "password", "passwords", "sign in", "log in", "login", "whatsapp", "credit union", "payment", "checkout"],
+};
 
 export interface SettingsApi {
   get(): Promise<SettingsView>;
@@ -60,6 +68,10 @@ export interface SettingsApi {
   removeAiKey(): Promise<ProviderView>;
   /** Checks the saved provider without spending anything. */
   testAiProvider(): Promise<TestResult>;
+  /** The "All day" never-record rules in force (saved ones, else the built-in list). */
+  neverRecord(): Promise<NeverRecord>;
+  /** Saves them tidied (trimmed, no empties or repeats) and returns what was saved. */
+  setNeverRecord(rules: NeverRecord): Promise<NeverRecord>;
   /** Level meter 0..1 for `micId` (null = default) while on; returns a stop function. */
   meter(micId: string | null, onLevel: (level: number) => void): Promise<() => void>;
 }
@@ -91,6 +103,8 @@ const tauriApi: SettingsApi = {
   saveAiKey: (key) => invoke<ProviderView>("ai_key_save", { key }),
   removeAiKey: () => invoke<ProviderView>("ai_key_remove"),
   testAiProvider: () => invoke<TestResult>("ai_provider_test"),
+  neverRecord: () => invoke<NeverRecord>("settings_never_record"),
+  setNeverRecord: (rules) => invoke<NeverRecord>("settings_set_never_record", { rules }),
   async meter(micId, onLevel) {
     const unlisten = await listen<number>("settings://level", (e) => onLevel(e.payload));
     try {
@@ -129,7 +143,11 @@ export function fakeSettingsApi(): SettingsApi {
     claude: "C:\\Users\\you\\.local\\bin\\claude.exe",
   };
   const pause = () => new Promise((r) => setTimeout(r, 120));
+  let never: NeverRecord = { apps: [...DEFAULT_NEVER_RECORD.apps], words: [...DEFAULT_NEVER_RECORD.words] };
+  const tidy = (v: string[]) => v.map((x) => x.trim()).filter((x, i, all) => x && all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i);
   return {
+    neverRecord: async () => never,
+    setNeverRecord: async (r) => (never = { apps: tidy(r.apps), words: tidy(r.words) }),
     get: async () => view,
     pickFolder: async (kind) => {
       if (kind === "archive") view = { ...view, archiveDir: "D:\\Archive" };

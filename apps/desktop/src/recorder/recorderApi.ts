@@ -24,6 +24,10 @@ export type RecState = {
   checklist: CheckItem[];
   /** Why topics cannot tick by listening ("No microphone"), or null. */
   checklistNote: string | null;
+  /** An "All day" recording (missing from older shells: false). */
+  allDay?: boolean;
+  /** The never-record rule keeping it paused now ("bank"), or null. */
+  pausedFor?: string | null;
 };
 /** One checklist topic (checklist.rs `CheckItem`); `atUs` is recording time, null while open. */
 export type CheckItem = { id: string; text: string; atUs: number | null; by: string | null };
@@ -211,10 +215,11 @@ function fakeApi(): RecorderApi {
   const error = p.get("error");
   const record = new EventTarget();
   // `?fake&state=recording&draw` starts in draw mode (design check of the tool strip); `&hidden` with the
-  // cursor hidden, `&baked` with a cursor in the picture.
+  // cursor hidden, `&baked` with a cursor in the picture, `&pausedfor=bank` paused by All day's never-record list.
+  const pausedFor = p.get("pausedfor");
   let rec: RecState =
     p.get("state") === "recording"
-      ? { ...FAKE_RECORDING, drawing: p.has("draw"), cursorHidden: p.has("hidden"), cursorBaked: p.has("baked"), checklist: p.has("checklist") ? FAKE_CHECKLIST : [], checklistNote: p.get("note") }
+      ? { ...FAKE_RECORDING, drawing: p.has("draw"), cursorHidden: p.has("hidden"), cursorBaked: p.has("baked"), checklist: p.has("checklist") ? FAKE_CHECKLIST : [], checklistNote: p.get("note"), allDay: pausedFor !== null, pausedFor, paused: pausedFor !== null || FAKE_RECORDING.paused }
       : IDLE;
   const states = new EventTarget();
   const set = async (patch: Partial<RecState>) => {

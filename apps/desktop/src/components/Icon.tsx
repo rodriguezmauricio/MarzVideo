@@ -149,6 +149,12 @@ const PATHS = {
     </>
   ),
   erase: <path d="M8 20l-4-4L14 6l6 6-8 8zM9 11l5 5M12 20h8" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.5 2" />
+    </>
+  ),
 } as const;
 
 const SOLID = new Set(["play", "dot", "stop"]);
