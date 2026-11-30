@@ -8,6 +8,7 @@ pub mod ffmpeg;
 pub mod hotkeys;
 pub mod keys;
 pub mod mic_timeline;
+pub mod parts;
 pub mod project;
 pub mod recover;
 pub mod region;

@@ -1,8 +1,8 @@
 import { create } from "zustand";
-import { cameraScenes, checklistEdits, checklistItems, cursorSections, keyItems, EMPTY_ARCHIVE_STATE, parseArchiveState, type ArchiveState, drawingStrokes, parseProject, verticalEdits, serializeProject, type CaptionPresetId, type MarzEvent, type Project, type Section, type Word } from "@marz/format";
+import { cameraScenes, checklistEdits, checklistItems, cursorSections, keyItems, EMPTY_ARCHIVE_STATE, mergePartEvents, parseArchiveState, partPath, projectParts, type ArchiveState, drawingStrokes, parseProject, verticalEdits, serializeProject, type CaptionPresetId, type MarzEvent, type Project, type Section, type Word } from "@marz/format";
 import type { Levels } from "@marz/autoedit";
 import type { AiStatus } from "../ai/runAiPass";
-import { applyLook, History, importLiveChecklist, importLiveCursor, importLiveDrawings, importLiveLayouts, importLiveKeys, type Command } from "@marz/timeline";
+import { applyLook, History, importPartsLive, importLiveChecklist, importLiveCursor, importLiveDrawings, importLiveLayouts, importLiveKeys, type Command } from "@marz/timeline";
 import { defaultLookFor } from "../looks/lookFile";
 import { looksApi } from "../looks/looksApi";
 import { createAutosave, type SaveStatus } from "../storage/autosave";
@@ -44,6 +44,10 @@ export const flushAutosave = (): Promise<boolean> => autosave?.flush() ?? Promis
 
 type EditorState = {
   status: "idle" | "loading" | "ready" | "error";
+  /** What the loading screen says ("Adding the new part..." while Record more joins the parts). */
+  loadingText: string | null;
+  /** Record more: where the part added on this open starts (the AI pass edits only from there). */
+  newPartUs: number | null;
   error: string | null;
   /** Media URLs follow `archive.json` (proxies once the raw files are removed). */
   storage: ProjectStorage | null;
@@ -104,6 +108,8 @@ type EditorState = {
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   status: "idle",
+  loadingText: null,
+  newPartUs: null,
   error: null,
   storage: null,
   baseStorage: null,
@@ -151,15 +157,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   seekRequest: { us: 0, n: 0 },
 
   async load(storage) {
-    set({ status: "loading", error: null });
+    set({ status: "loading", error: null, loadingText: null, newPartUs: null });
     try {
+      // Record more (app only): adopt a part just recorded and join the parts before reading anything.
+      let newPartUs: number | null = null;
+      if (storage.prepareParts) {
+        set({ loadingText: "Adding the new part..." });
+        newPartUs = (await storage.prepareParts()).newPartUs;
+      }
       const read = parseProject(JSON.parse(await storage.readText("project.json")));
-      const { events, warning } = await loadEventsOrEmpty(() => storage.readText("events.jsonl"));
+      const parts = projectParts(read);
+      // Every part's own events.jsonl, moved onto the project's time (part 1 is the root file).
+      const perPart = parts.length ? await Promise.all(parts.map((p) => loadEventsOrEmpty(() => storage.readText(partPath(p, "events.jsonl"))))) : [];
+      const { events, warning } = parts.length
+        ? { events: mergePartEvents(parts, perPart.map((x) => x.events)), warning: perPart[0]!.warning }
+        : await loadEventsOrEmpty(() => storage.readText("events.jsonl"));
+      // The first-open imports belong to part 1; later parts import their own stretch (`importPartsLive`).
+      const first = parts.length > 1 ? events.filter((e) => e.tUs < parts[1]!.startUs) : events;
       // Optional: no archive.json (or an unreadable one) means the raw files are here.
       const archive = await storage.readText("archive.json").then((t) => parseArchiveState(JSON.parse(t)), () => EMPTY_ARCHIVE_STATE);
       // Layout hotkeys pressed while recording become Live layout blocks the first time the take
       // opens (not an undo step; saved with the next autosave). Live drawing strokes live hide cursor and logged shortcuts too.
-      const imported = importLiveKeys(events)(importLiveCursor(events)(importLiveChecklist(events)(importLiveDrawings(events)(importLiveLayouts(events)(read)))));
+      const imported = importPartsLive(events)(importLiveKeys(first)(importLiveCursor(first)(importLiveChecklist(first)(importLiveDrawings(first)(importLiveLayouts(first)(read))))));
       // The default look styles a fresh take the first time it opens (scene presets design), like the
       // live imports: part of the opened state, saved by the next autosave. Never blocks the open.
       const look = await looksApi()
@@ -200,6 +219,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       set({
         status: "ready",
+        loadingText: null,
+        newPartUs,
         storage: withMedia(storage, archive),
         baseStorage: storage,
         archive,
@@ -208,7 +229,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         warning,
         saveStatus: "saved",
         history,
-        playheadUs: 0,
+        // Record more: the playhead waits at the start of the part just added.
+        playheadUs: newPartUs ?? 0,
+        seekRequest: { us: newPartUs ?? 0, n: get().seekRequest.n + 1 },
         playing: false,
         selection: null,
         words: [],
@@ -220,7 +243,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       if (project !== read) autosave.schedule();
     } catch (err) {
-      set({ status: "error", error: err instanceof Error ? err.message : String(err) });
+      set({ status: "error", loadingText: null, error: err instanceof Error ? err.message : String(err) });
     }
   },
 

@@ -20,6 +20,7 @@ import { abortAiPass, answerModelAsk, loadTranscriptWords, startAiPass } from ".
 import { statusText } from "./ai/runAiPass";
 import { setCaptionStartAt } from "./captions/captionActions";
 import { holdFrameHere } from "./vertical/verticalActions";
+import { recordMore } from "./state/recordMore";
 import { useAppStore } from "./state/appStore";
 import { flushAutosave, useEditorStore } from "./state/editorStore";
 import { ignoredRepeat } from "./state/hotkeys";
@@ -35,6 +36,17 @@ function VerticalButton() {
       <Icon name="portrait" size={14} />
       Vertical preview
       <span className="hk">V</span>
+    </button>
+  );
+}
+
+/** Top strip: Record more (DESIGN-SYSTEM.md "Record more"): adds a new part to this project. */
+function RecordMoreButton() {
+  return (
+    <button type="button" className="strip-vert" aria-keyshortcuts="R" data-tip="Record more / R" onClick={() => void recordMore()}>
+      <Icon name="dot" size={14} />
+      Record more
+      <span className="hk">R</span>
     </button>
   );
 }
@@ -120,9 +132,11 @@ function ProxyAskBar() {
 export function App() {
   const screen = useAppStore((s) => s.screen);
   const dir = useAppStore((s) => s.dir);
+  const openSeq = useAppStore((s) => s.openSeq);
   if (screen === "settings") return <Settings />;
   if (screen === "onboarding") return <Onboarding />;
-  return screen === "editor" && dir ? <Editor key={dir} dir={dir} /> : <Home />;
+  // A new open of the same folder (Record more) mounts a fresh editor.
+  return screen === "editor" && dir ? <Editor key={`${dir}#${openSeq}`} dir={dir} /> : <Home />;
 }
 
 /** "Projects": saves any pending edit, then goes back to Home. Faint while an export runs. */
@@ -152,6 +166,7 @@ function Editor({ dir }: { dir: string }) {
   const project = useEditorStore((s) => s.project);
   const playheadUs = useEditorStore((s) => s.playheadUs);
   const load = useEditorStore((s) => s.load);
+  const loadingText = useEditorStore((s) => s.loadingText);
   const warning = useEditorStore((s) => s.warning);
   const saveStatus = useEditorStore((s) => s.saveStatus);
   const exportFailure = useExportStore((s) => (s.phase === "failed" ? s.failure : null));
@@ -224,6 +239,7 @@ function Editor({ dir }: { dir: string }) {
       else if (e.code === "KeyV") s.toggleVerticalPreview();
       else if (e.code === "KeyF") holdFrameHere();
       else if (e.code === "KeyG") toggleLanesRef.current();
+      else if (e.code === "KeyR") void recordMore();
       else if (e.code === "KeyE" && e.shiftKey) void startAiPass();
       // Captions editor (DESIGN-SYSTEM.md Inspector, "Tabs" and "Transcript panel").
       else if (e.code === "KeyT" && s.words.length > 0) s.setInspectorTab(s.inspectorTab === "transcript" ? "edit" : "transcript");
@@ -256,7 +272,7 @@ function Editor({ dir }: { dir: string }) {
         </div>
       </div>
     );
-  if (status !== "ready" || !project) return <div className="msg">Opening project...</div>;
+  if (status !== "ready" || !project) return <div className="msg">{loadingText ?? "Opening project..."}</div>;
 
   return (
     <div className={`app${lanesExpanded ? " expanded" : ""}`}>
@@ -272,6 +288,7 @@ function Editor({ dir }: { dir: string }) {
           <span className="faint">
             {project.output.width} x {project.output.height} / {project.output.fps} fps
           </span>
+          <RecordMoreButton />
           <VerticalButton />
           <ExportControl />
         </div>

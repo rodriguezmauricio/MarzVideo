@@ -31,7 +31,7 @@ export async function loadTranscriptWords(): Promise<void> {
   const s = useEditorStore.getState();
   if (!s.storage) return;
   const storage = s.storage;
-  const t = await readTranscript(storage);
+  const t = await readTranscript(storage, useEditorStore.getState().project);
   if (!t || useEditorStore.getState().storage !== storage) return;
   const levels = await readLevels();
   if (useEditorStore.getState().storage !== storage) return;
@@ -99,18 +99,22 @@ async function run(withTranscription: boolean, keepWarning = false): Promise<voi
       provider: picked.provider,
       providerNote: picked.note,
       transcribe: withTranscription && isTauri() && dir ? (onPct, signal) => transcribeProject(dir, onPct, signal) : null,
-      readTranscript: () => readTranscript(storage),
+      readTranscript: () => readTranscript(storage, useEditorStore.getState().project),
       readLevels,
       onStatus: (status) => {
         if (!ac.signal.aborted) useEditorStore.getState().setAi({ status });
       },
       signal: ac.signal,
+      // Record more: the pass edits only the part just added.
+      fromUs: s.newPartUs,
     });
     if (ac.signal.aborted) return;
+    // A later rerun (Shift+E) edits the whole video again.
+    useEditorStore.setState({ newPartUs: null });
     const now = useEditorStore.getState();
     const levels = await readLevels();
     if (!ac.signal.aborted) {
-      const t = await readTranscript(storage);
+      const t = await readTranscript(storage, useEditorStore.getState().project);
       now.setTranscript(out.words, t?.sections ?? [], levels);
       const prev = keepWarning ? now.ai.warning : null;
       now.setAi({ running: false, warning: out.warnings[0] ?? prev });

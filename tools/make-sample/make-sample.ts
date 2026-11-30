@@ -110,14 +110,14 @@ function buildEvents(durationSec: number): string {
 export const CAMERA_OFFSET_US = 41_000;
 
 /** `camera` adds a synthetic 1280 x 720 30 fps `camera.mp4` (a moving test pattern) as `tracks.camera`. */
-export async function makeSample(outDir: string, opts: { durationSec?: number; syncOffsetMs?: number; camera?: boolean } = {}): Promise<void> {
+export async function makeSample(outDir: string, opts: { durationSec?: number; syncOffsetMs?: number; camera?: boolean; pattern?: "testsrc" | "testsrc2" } = {}): Promise<void> {
   const durationSec = opts.durationSec ?? 30;
   const sync = opts.syncOffsetMs !== undefined;
   await mkdir(outDir, { recursive: true });
 
   const videoSource = sync
     ? `color=c=black:size=${W}x${H}:rate=${FPS}:duration=${durationSec},drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='gte(t,3)*lt(mod(t,3),0.1)'`
-    : `testsrc=size=${W}x${H}:rate=${FPS}:duration=${durationSec}`;
+    : `${opts.pattern ?? "testsrc"}=size=${W}x${H}:rate=${FPS}:duration=${durationSec}`;
   await run("ffmpeg", [
     "-y", "-v", "error",
     "-f", "lavfi", "-i", videoSource,
@@ -177,9 +177,23 @@ export async function makeSample(outDir: string, opts: { durationSec?: number; s
   await writeFile(join(outDir, "project.json"), serializeProject(project));
 }
 
+/** Record more: a project of two parts. Part 1 (20 s, camera, the counting test pattern) at the root,
+ *  part 2 (12 s, no camera, the colour pattern) in `parts/2.marz`, joined by `marz-parts join` (the
+ *  app's own Rust code, so cargo is needed). */
+export async function makePartsSample(outDir: string, repoRoot: string): Promise<void> {
+  await makeSample(outDir, { durationSec: 20, camera: true });
+  await makeSample(join(outDir, "parts", "2.marz"), { durationSec: 12, pattern: "testsrc2" });
+  await run("cargo", ["run", "-q", "-p", "marz-capture", "--bin", "marz-parts", "--", "join", outDir], { cwd: repoRoot });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const root = resolve(fileURLToPath(import.meta.url), "../../..");
-  const camera = process.argv.includes("--camera");
-  const out = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(root, "samples", camera ? "demo-camera.marz" : "demo.marz");
-  makeSample(out, { camera }).then(() => console.log(`sample written to ${out}`));
+  if (process.argv.includes("--parts")) {
+    const out = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(root, "samples", "demo-parts.marz");
+    void makePartsSample(out, root).then(() => console.log(`two-part sample written to ${out}`));
+  } else {
+    const camera = process.argv.includes("--camera");
+    const out = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(root, "samples", camera ? "demo-camera.marz" : "demo.marz");
+    void makeSample(out, { camera }).then(() => console.log(`sample written to ${out}`));
+  }
 }

@@ -52,6 +52,33 @@ function deps(over: Partial<AiPassDeps> = {}, t: Transcript | null = transcript(
 }
 
 describe("runAiPass", () => {
+  test("Record more: only the new part is sent and edited, earlier AI edits stay as they were", async () => {
+    // First pass over part 1 (the whole take then).
+    const d1 = deps();
+    await runAiPass(d1);
+    const before = d1.history.current.edits.cuts.filter((c) => c.origin === "ai");
+    expect(before.length).toBeGreaterThan(0);
+    // Part 2 starts at 10 s: its words are the transcript moved 10 s on, ids pN-.
+    const t = transcript();
+    const p2 = t.words.map((w) => ({ ...w, id: `p2-${w.id}`, startUs: w.startUs + 10 * S, endUs: w.endUs + 10 * S }));
+    const both = { ...t, words: [...t.words.filter((w) => w.startUs < 10 * S), ...p2.filter((w) => w.endUs <= 20 * S)] };
+    const sent: string[][] = [];
+    const d2 = deps(
+      {
+        history: d1.history,
+        fromUs: 10 * S,
+        provider: { name: "spy", model: "m", editPass: async (input, sig) => (sent.push(input.words.map((w) => w.id)), new FakeProvider(0).editPass(input, sig)) },
+      },
+      both,
+    );
+    await runAiPass(d2);
+    expect(sent.flat().every((id) => id.startsWith("p2-"))).toBe(true);
+    const after = d2.history.current.edits.cuts.filter((c) => c.origin === "ai");
+    // Earlier cuts stay (ending at the join at the latest).
+    expect(after.filter((c) => c.startUs < 10 * S)).toEqual(before.filter((c) => c.startUs < 10 * S).map((c) => ({ ...c, endUs: Math.min(c.endUs, 10 * S) })));
+    expect(after.some((c) => c.startUs >= 10 * S && c.reason === "mistake")).toBe(true);
+  });
+
   test("runs transcribe, rules, ai, apply in order", async () => {
     const order: string[] = [];
     const d = deps({

@@ -14,3 +14,4 @@ export * from "./checklist";
 export * from "./cameraExtras";
 export * from "./looks";
 export * from "./keys";
+export * from "./parts";

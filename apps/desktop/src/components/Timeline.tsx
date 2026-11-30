@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { cameraScenes, cursorSections, drawingStrokes, keyComboLabel, keyItems, verticalEdits } from "@marz/format";
+import { cameraScenes, cursorSections, drawingStrokes, keyComboLabel, keyItems, partStarts, verticalEdits } from "@marz/format";
 import { updateCursorSection, updateKeyItem, updateCut, updateHold, updateScene, updateStroke, updateZoom } from "@marz/timeline";
 import { frameLabels } from "../vertical/VerticalPanels";
 import { aimPathFor } from "../vertical/aimPath";
@@ -236,6 +236,13 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
     onPointerUp: () => (scrubbing.current = false),
   };
 
+  // Record more: a thin rule where each part after the first starts.
+  const partEls = partStarts(project).map((m) => (
+    <div key={`part${m.n}`} data-testid="part-mark" className="part-mark" style={{ left: x(m.startUs) }}>
+      <span>Part {m.n}</span>
+    </div>
+  ));
+
   const cutEls = project.edits.cuts.map((c) => {
     const r = rangeOf("cut", c.id, c);
     const sel = selection?.kind === "cut" && selection.id === c.id;
@@ -337,6 +344,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             {mic && <MicWave url={storage.fileUrl(mic.file)} offsetUs={mic.offsetUs} widthPx={x(D)} pps={pps} rowH={rows.mic} />}
           </div>
           {cutEls}
+          {partEls}
           <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
             <i />
           </div>
@@ -632,6 +640,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             )}
 
             {cutEls}
+            {partEls}
 
             <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
               <i />

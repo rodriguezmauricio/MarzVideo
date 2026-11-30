@@ -677,9 +677,15 @@ pub fn archive_project(app: AppHandle, allowed: TauriState<'_, Allowed>, job: Ta
 }
 
 /// Proxies, then a fresh check of the archive, then the raw video files to the Recycle Bin.
+/// Record more: the parts' raw files and the joined copies are not handled by "Remove raw files" yet.
+pub const PARTS_NOT_YET: &str = "Remove raw files is not available yet for a video with more than one part.";
+
 #[tauri::command(async)]
 pub fn remove_raw_files(app: AppHandle, window: WebviewWindow, allowed: TauriState<'_, Allowed>, job: TauriState<'_, StorageJob>, dir: String) -> Result<StorageView, String> {
     let path = checked(&allowed, &dir)?;
+    if crate::projects::has_parts(&path) {
+        return Err(PARTS_NOT_YET.into());
+    }
     let _guard = start_job(&job, &path)?;
     let mut report = reporter(&app, &dir);
     let files: Vec<String> = raw_video_files(&path).into_iter().filter(|f| path.join(f).is_file()).collect();

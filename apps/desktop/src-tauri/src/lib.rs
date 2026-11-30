@@ -49,6 +49,7 @@ pub fn run() {
             projects::read_text,
             projects::write_project_json,
             projects::recover_project,
+            projects::prepare_parts,
             projects::discard_project,
             background::pick_background_image,
             thumbs::project_thumb,

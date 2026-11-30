@@ -11,5 +11,7 @@ export function createTauriStorage(dir: string): ProjectStorage {
     writeProjectJson: (text) => invoke<void>("write_project_json", { dir, text }),
     // The dialog and the copy run in Rust (background.rs): the page never hands over a source path.
     pickBackgroundImage: () => invoke<string | null>("pick_background_image", { dir }),
+    // Record more (projects.rs `prepare_parts`): adopt the new part, join the parts.
+    prepareParts: () => invoke<{ newPartUs: number | null; hasParts: boolean }>("prepare_parts", { dir }),
   };
 }
