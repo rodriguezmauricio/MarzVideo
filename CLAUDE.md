@@ -198,6 +198,17 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   `privacy.rs`, `squeeze.rs`, `win/all_day.rs`, `win/foreground.rs`, `apps/desktop/src/recorder/allDay.ts`,
   `apps/desktop/src/settings/NeverRecordRows.tsx`. CLI: `marz-capture record <folder> --all-day [--part-secs N]`.
   Checked on Windows: CLI parts, auto pause, crash and recover, Whisper on Opus, the app (see the plan). Not checked: a full day.
+- **Built (not merged, branch `claude/record-more-de8f1a`):** Record more (design
+  `docs/superpowers/specs/2026-11-30-record-more-design.md`, plan `docs/superpowers/plans/2026-11-30-record-more.md`).
+  Editor strip button "Record more" (R): saves, opens the recorder with the last setup, records into `parts/N.marz`
+  inside the project (same capture size as part 1, never All day), and on Stop the editor reopens on the same project with
+  the playhead at the new part. On open the app adopts new parts (recovering a killed one) and joins them into
+  `cache/joined/` (screen by stream copy, camera pieces, mic and computer sound cut to the exact stretch), so preview,
+  export, noise removal and loudness read one video. Events, transcripts (per part, ids `pN-`) and live imports per part;
+  a part without camera gets a screen-only layout; the AI pass edits only the new part. Part markers on the timeline.
+  Optional `parts` in project.json (M1 design, format section). Archive "Remove raw files" is refused for parts.
+  Code: `crates/capture/src/parts.rs` (+ `marz-parts join`), `packages/format/src/parts.ts`, `packages/timeline/src/parts.ts`,
+  `apps/desktop/src/state/recordMore.ts`, `src-tauri` projects, recording, transcribe. Sample: `pnpm sample:parts`.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and

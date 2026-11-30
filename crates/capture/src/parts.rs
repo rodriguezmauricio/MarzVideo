@@ -170,6 +170,8 @@ fn file_stamp(path: &Path) -> Value {
 /// Adopt new parts and make the joined copies when anything changed. Nothing to do for a project
 /// with one part and no `parts/` folder.
 pub fn prepare(root: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Prepared, String> {
+    // FFmpeg's concat lists resolve their entries against the list's own folder: absolute paths only.
+    let root = &std::path::absolute(root).map_err(|e| e.to_string())?;
     let mut doc = read_json(&root.join("project.json"))?;
     let mut parts: Vec<Part> = match doc.get("parts").and_then(Value::as_array) {
         Some(list) => list.iter().filter_map(part_from_entry).collect(),
@@ -189,14 +191,17 @@ pub fn prepare(root: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Prepared, S
             continue;
         }
         let dir = root.join(&rel);
-        if needs_recovery(&dir) {
-            recover(&dir, ffprobe).map_err(|e| format!("part {n} could not be recovered: {e}"))?;
-        }
-        if !dir.join("project.json").is_file() {
+        // A part that cannot be read (killed before its first frame, a start that failed) is left
+        // out; the project still opens. It is tried again on the next open.
+        if needs_recovery(&dir) && recover(&dir, ffprobe).is_err() {
             continue;
         }
-        let take = read_json(&dir.join("project.json"))?;
-        let mut part = part_from_take(&rel, &take)?;
+        let Ok(take) = read_json(&dir.join("project.json")) else { continue };
+        let Ok(mut part) = part_from_take(&rel, &take) else { continue };
+        let readable = part.track("screen").is_some_and(|(f, _)| video_len_us(ffprobe, &abs(root, &part, f), part.fps()).is_ok());
+        if !readable {
+            continue;
+        }
         part.extra.insert("liveImported".into(), Value::Bool(false));
         parts.push(part);
         adopted.push((parts.len() - 1, take));
@@ -595,6 +600,10 @@ mod tests {
             fs::write(dir.join("project.json"), serde_json::to_string_pretty(&doc).unwrap()).unwrap();
         };
         take(&root, 1.0, "red", true);
+        assert_eq!(prepare(&root, &ffmpeg, &ffprobe).unwrap(), Prepared::default());
+        // A part killed before anything was written (only the crash marker) never blocks the project.
+        fs::create_dir_all(root.join("parts/3.marz")).unwrap();
+        fs::write(root.join("parts/3.marz").join(crate::project::CRASH_MARKER), "{}").unwrap();
         assert_eq!(prepare(&root, &ffmpeg, &ffprobe).unwrap(), Prepared::default());
         take(&root.join("parts/2.marz"), 0.5, "blue", false);
         let p = prepare(&root, &ffmpeg, &ffprobe).unwrap();

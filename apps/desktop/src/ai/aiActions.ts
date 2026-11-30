@@ -105,8 +105,8 @@ async function run(withTranscription: boolean, keepWarning = false): Promise<voi
         if (!ac.signal.aborted) useEditorStore.getState().setAi({ status });
       },
       signal: ac.signal,
-      // Record more: the pass edits only the part just added.
-      fromUs: s.newPartUs,
+      // Record more: the pass edits only the part just added, once the earlier parts had their pass.
+      fromUs: s.project && aiEdits(s.project).lastRun ? s.newPartUs : null,
     });
     if (ac.signal.aborted) return;
     // A later rerun (Shift+E) edits the whole video again.
