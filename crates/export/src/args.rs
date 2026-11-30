@@ -163,7 +163,9 @@ pub fn ffmpeg_args_loud(job: &ExportJob, loud: Option<&Loudness>) -> Vec<String>
     let mut a: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
     push(&["-hide_banner", "-loglevel", "warning", "-y"]);
-    push(&["-f", job.codec.demuxer(), "-framerate", &job.fps.to_string(), "-i", "pipe:0"]);
+    // `-r` on the input as well: FFmpeg 8 leaves the piped stream's timestamps unset with
+    // `-framerate` alone, and the MP4 then runs every frame after the first second 1 us apart.
+    push(&["-f", job.codec.demuxer(), "-framerate", &job.fps.to_string(), "-r", &job.fps.to_string(), "-i", "pipe:0"]);
     match audio_filter_loud(job, loud) {
         Some(graph) => {
             for (_, path) in used_tracks(job) {
@@ -345,7 +347,7 @@ mod tests {
         let mut j = job(vec![seg(0, 1_000_000, 0)], Some(mic(0)), 1_000_000);
         j.codec = VideoCodec::Hevc;
         let s = ffmpeg_args(&j).join(" ");
-        assert!(s.contains("-f hevc -framerate 30 -i pipe:0"), "{s}");
+        assert!(s.contains("-f hevc -framerate 30 -r 30 -i pipe:0"), "{s}");
         assert!(s.contains("-c:v copy"), "{s}");
         assert!(s.contains("-tag:v hvc1"), "{s}");
     }
@@ -364,7 +366,7 @@ mod tests {
         let j = job(vec![seg(0, 1_000_000, 0)], Some(mic(0)), 1_000_000);
         let args = ffmpeg_args(&j);
         let s = args.join(" ");
-        assert!(s.contains("-f h264 -framerate 30 -i pipe:0"), "{s}");
+        assert!(s.contains("-f h264 -framerate 30 -r 30 -i pipe:0"), "{s}");
         assert!(s.contains("-c:v copy"), "{s}");
         assert!(s.contains("-c:a aac -b:a 192k -ar 48000"), "{s}");
         assert!(s.contains("-movflags +faststart"), "{s}");
