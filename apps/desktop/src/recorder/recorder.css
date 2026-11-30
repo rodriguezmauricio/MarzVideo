@@ -129,7 +129,6 @@ html.bar-page #root { height: 100%; display: flex; flex-direction: column; justi
 
 /* ---- Hide all dot: DESIGN-SYSTEM.md "Recorder: Hide all dot". The window is the dot (plus its
    tooltip while hovered); the dot sits in the corner nearest the monitor's edges. ---- */
-html.bar-page #root:has(> .rd-wrap) { align-items: stretch; }
 .rd-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; white-space: nowrap; }
 .rd-wrap.right { align-items: flex-end; }
 .rd-wrap.placed { position: absolute; z-index: 20; }

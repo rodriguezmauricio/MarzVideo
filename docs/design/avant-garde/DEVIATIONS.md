@@ -177,3 +177,9 @@ Checked in Edge (Playwright) at 1440 x 900 and 1280 x 720 on `samples/demo.marz`
 
 - **"Log shortcuts" sits on the chip line under the setup bar**, right of "Both bars are never captured in the recording", not in the bar. The bar was already 1387 px of a 1440 px wide screen; a fifth toggle in it made it 1579 px. The mockup has no such switch. DESIGN-SYSTEM.md "Recorder: bar BEFORE recording" was updated first.
 - **Keys lane shows only in takes with logged shortcuts.** The other Later lanes show a dashed "Later" placeholder when empty; logging is opt-in, so an empty Keys lane would only add height to every take.
+
+## Hide all (2026-11-30)
+
+- **The recording bar is compact at 1440 x 900 with the mockup's two presets.** Hide all adds a labelled button; with "Cart total" and "Terminal output" the bar no longer fits 1440, so Draw and Hide cursor show icons only (the existing compact rule). On a 1280 screen a second step hides the preset names and the Zoom out label. The mockup has neither button.
+- **The setup chip line wraps on a narrow screen.** With All day on, "Start hidden" makes the line wider than 1280; the size line moves to a second row instead of running off the screen.
+- **The dot is a square.** Asked for as a "dot"; no radius is allowed, so it is a 32px square with the rec square inside.

@@ -198,6 +198,17 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   `privacy.rs`, `squeeze.rs`, `win/all_day.rs`, `win/foreground.rs`, `apps/desktop/src/recorder/allDay.ts`,
   `apps/desktop/src/settings/NeverRecordRows.tsx`. CLI: `marz-capture record <folder> --all-day [--part-secs N]`.
   Checked on Windows: CLI parts, auto pause, crash and recover, Whisper on Opus, the app (see the plan). Not checked: a full day.
+- **Built (not merged) 2026-11-30, branch `claude/hide-all-4af693`:** Hide all while recording (design
+  `docs/superpowers/specs/2026-11-30-hide-all-design.md`, plan `docs/superpowers/plans/2026-11-30-hide-all.md`).
+  "Hide all" on the recording bar or Ctrl+Shift+A (rebindable, `hideAll`, Windows hotkey id 22, 22 actions) hides the rec border,
+  dimming, chip, live preset and checklist panel (it keeps ticking); the bar window shrinks to a 32px square "dot" in the
+  bottom-right (draggable, keeps its place; click, Enter or the hotkey brings everything back). Draw still works while hidden.
+  "Start hidden" switch on the setup chip line (remembered with the setup). Screen only: `RecState.uiHidden`, nothing logged,
+  no format change. Code: `RecordingBar.tsx` (`Dot`), `Overlay.tsx`, `recorder.rs` (`fit_dot`, `dot_placement`),
+  `recording.rs` (`toggle_hide_all`). Checked: fake pages at 1440 x 900 and 1280 x 720, two real takes in a test copy of the
+  app with simulated clicks and keys ("Hide all test 1" and "2"): overlay empty, bar window 39 x 39 px, clicks at the old bar
+  spot reach the app below, hotkey both ways, dot click, drag, tooltip, draw and pause while hidden, take opens. Not checked:
+  his own hands and eyes, a second monitor.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and
