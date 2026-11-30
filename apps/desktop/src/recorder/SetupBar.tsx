@@ -253,7 +253,8 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
           </button>
         </div>
       </div>
-      <div className="rb-chips">
+      {/* Never wider than the monitor: on a 1280 screen with All day on, the size line wraps under. */}
+      <div className="rb-chips" style={{ maxWidth: (api.fake ? window.innerWidth : api.monitor.width / window.devicePixelRatio) - 32 }}>
         <div className="rb-chip">
           <Icon name="eyeoff" size={13} />
           Both bars are never captured in the recording

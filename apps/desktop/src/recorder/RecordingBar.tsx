@@ -132,10 +132,16 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
-  // Wider than the monitor (many presets, long names, a 1280 screen): Draw and Hide cursor show
-  // their icons only, the labels move into the tooltips. Latched for the recording (nothing on the
-  // bar changes width afterwards), so it cannot flip back and forth.
-  const [compact, setCompact] = useState(false);
+  // Wider than the monitor (many presets, long names, a 1280 screen): step 1, Draw and Hide cursor
+  // show their icons only; step 2 (still too wide), the zoom buttons show their numbers only and
+  // Zoom out its icon. The labels move into the tooltips; Hide all always keeps its label. Latched
+  // for the recording (nothing on the bar changes width afterwards), so it cannot flip back and forth.
+  const [squeeze, setSqueeze] = useState(0);
+  const compact = squeeze >= 1;
+  const tight = squeeze >= 2;
+  // The step on screen when the bar is measured (a measure steps one past what it saw, never twice).
+  const shown = useRef(0);
+  shown.current = squeeze;
 
   useEffect(() => api.onLevel(setLevel), [api]);
 
@@ -156,7 +162,7 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
     const fit = () => {
       setTop(bar.offsetTop);
       const room = (api.fake ? window.innerWidth : api.monitor.width / window.devicePixelRatio) - 2 * BAR_GUTTER;
-      if (bar.offsetWidth > room) setCompact(true);
+      if (bar.offsetWidth > room) setSqueeze((n) => Math.max(n, Math.min(2, shown.current + 1)));
       if (!placed) void api.fitBar(wrap.offsetWidth, wrap.offsetHeight, bar.offsetTop, true).catch(() => undefined);
     };
     fit();
@@ -256,19 +262,26 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
                 type="button"
                 className={`rr-b${on ? " on" : ""}`}
                 aria-pressed={on}
+                aria-label={tight ? `Zoom to ${p.name}` : undefined}
                 onClick={() => void api.zoom(id).catch(() => undefined)}
                 {...hover(id)}
               >
                 <Icon name="zoomadd" size={16} />
                 <b>{p.id}</b>
-                {p.name}
+                {!tight && p.name}
                 <Tip id={id} text={`Zoom to ${p.name} / ${keys[`preset${p.id}` as keyof typeof keys] ?? `Ctrl+${p.id}`}`} {...tipProps} />
               </button>
             );
           })}
-          <button type="button" className="rr-b" onClick={() => void api.zoom(null).catch(() => undefined)} {...hover("out")}>
+          <button
+            type="button"
+            className="rr-b"
+            aria-label={tight ? "Zoom out" : undefined}
+            onClick={() => void api.zoom(null).catch(() => undefined)}
+            {...hover("out")}
+          >
             <Icon name="zoomout" size={16} />
-            Zoom out
+            {!tight && "Zoom out"}
             <Tip id="out" text={`Zoom out / ${keys.zoomOut}`} {...tipProps} />
           </button>
           <i className="rb-sep" />
