@@ -209,6 +209,13 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   Optional `parts` in project.json (M1 design, format section). Archive "Remove raw files" is refused for parts.
   Code: `crates/capture/src/parts.rs` (+ `marz-parts join`), `packages/format/src/parts.ts`, `packages/timeline/src/parts.ts`,
   `apps/desktop/src/state/recordMore.ts`, `src-tauri` projects, recording, transcribe. Sample: `pnpm sample:parts`.
+  Checked: browser on the two-part sample at 1440 x 900 and 1280 x 720 (960 frames exported = 32 s), flash and beep
+  sample across a join (5 of 5 at 0 ms), a test copy of the app on Windows: record, Record more, Record more killed
+  mid-part and recovered on open, 3 parts joined by stream copy (484 + 407 + 384 = 1275 frames), YouTube export
+  21.27 s video and 21.26 s audio, frames across both joins. Not checked: his real use, a long take (disk and join time),
+  the vertical export of a project with parts, an "All day" part as part 1.
+- **Export fix (same branch, affects every export):** FFmpeg 8.1 needs `-r` on the piped video input; without it every
+  export's video ran 1 us per frame after the first 0.83 s (seen on a one-part project too). `crates/export/src/args.rs`.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and
