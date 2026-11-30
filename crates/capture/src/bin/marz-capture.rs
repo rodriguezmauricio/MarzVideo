@@ -386,7 +386,7 @@ mod cli {
                             Hotkey::Preset(1) => session.zoom(Some(PRESET_ID)),
                             Hotkey::Preset(_) => {}
                             Hotkey::ZoomOut => session.zoom(None),
-                            Hotkey::Draw | Hotkey::Check => {}
+                            Hotkey::Draw | Hotkey::Check | Hotkey::HideAll => {}
                             Hotkey::HideCursor => {
                                 cursor_hidden = !cursor_hidden;
                                 session.cursor_hidden(cursor_hidden);

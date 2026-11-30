@@ -4,7 +4,7 @@
 export type ActionId =
   | "recordStop" | "pause" | "mute"
   | "preset1" | "preset2" | "preset3" | "preset4" | "preset5" | "preset6" | "preset7" | "preset8" | "preset9"
-  | "zoomOut" | "layout1" | "layout2" | "layout3" | "layout4" | "layout5" | "draw" | "check" | "hideCursor";
+  | "zoomOut" | "layout1" | "layout2" | "layout3" | "layout4" | "layout5" | "draw" | "check" | "hideCursor" | "hideAll";
 
 export const ACTIONS: readonly { id: ActionId; combo: string; name: string }[] = [
   { id: "recordStop", combo: "Ctrl+Shift+R", name: "Record and stop" },
@@ -20,6 +20,7 @@ export const ACTIONS: readonly { id: ActionId; combo: string; name: string }[] =
   { id: "draw", combo: "Ctrl+Shift+D", name: "Draw on screen" },
   { id: "check", combo: "Ctrl+Shift+K", name: "Tick next topic" },
   { id: "hideCursor", combo: "Ctrl+Shift+H", name: "Hide cursor" },
+  { id: "hideAll", combo: "Ctrl+Shift+A", name: "Hide all" },
 ];
 
 export type Bindings = Record<ActionId, string>;

@@ -28,10 +28,14 @@ export type RecState = {
   allDay?: boolean;
   /** The never-record rule keeping it paused now ("bank"), or null. */
   pausedFor?: string | null;
+  /** Hide all: every recorder visual is hidden and the bar is one dot (screen only). */
+  uiHidden: boolean;
 };
 /** One checklist topic (checklist.rs `CheckItem`); `atUs` is recording time, null while open. */
 export type CheckItem = { id: string; text: string; atUs: number | null; by: string | null };
-export const IDLE: RecState = { recording: false, paused: false, muted: false, mic: false, activePreset: null, recUs: 0, drawing: false, cursorHidden: false, cursorBaked: false, checklist: [], checklistNote: null };
+export const IDLE: RecState = { recording: false, paused: false, muted: false, mic: false, activePreset: null, recUs: 0, drawing: false, cursorHidden: false, cursorBaked: false, checklist: [], checklistNote: null, uiHidden: false };
+/** Which corner of the dot window the dot sits in (recorder.rs `DotSide`): its tooltip grows away from it. */
+export type DotSide = { right: boolean; bottom: boolean };
 /** A finished live stroke as the engine logs it: points and width in physical pixels from the monitor's top-left. */
 export type LiveStroke = { tool: string; color: string; width: number; points: [number, number][]; text?: string };
 /** One live drawing change (recording.rs `DrawOpDto`). */
@@ -55,6 +59,9 @@ export interface RecorderApi {
   onLevel(cb: (level: number) => void): () => void;
   /** CSS pixels; sent to Rust as physical pixels with the page's own pixel ratio. */
   fitBar(w: number, h: number, barTop: number, recording: boolean): Promise<void>;
+  /** Hide all: size the bar window to the dot (`dot` square, CSS pixels) at its place; `right` and
+   *  `bottom` are the default margins from the monitor's bottom-right corner. */
+  fitDot(w: number, h: number, dot: number, right: number, bottom: number): Promise<DotSide>;
   /** Ask the bar to record (from the overlay's key, or the global hotkey through Rust). */
   requestRecord(): void;
   onRecordRequest(cb: () => void): () => void;
@@ -82,6 +89,8 @@ export interface RecorderApi {
   toggleDraw(on?: boolean): Promise<void>;
   /** Hide (true), show (false) or toggle the cursor in the video (a `cursorHidden` line; the real cursor stays). */
   toggleCursor(hidden?: boolean): Promise<void>;
+  /** Hide (true), show (false) or toggle every recorder visual on screen (Hide all, Ctrl+Shift+A). */
+  hideAll(hidden?: boolean): Promise<void>;
   /** Log a live drawing change (engine side: only in draw mode). */
   drawOp(op: DrawOp): void;
   /** Start dragging the bar window (a press on its empty parts). */
@@ -134,6 +143,7 @@ function tauriApi(): RecorderApi {
     startMeter: (micId) => invoke<void>("start_mic_meter", { micId }),
     onLevel: (cb) => unlistenLater(listen<number>("recorder://level", (e) => cb(e.payload))),
     fitBar: (w, h, barTop, recording) => invoke<void>("fit_bar", { w: px(w), h: px(h), barTop: px(barTop), recording }),
+    fitDot: (w, h, dot, right, bottom) => invoke<DotSide>("fit_dot", { w: px(w), h: px(h), dot: px(dot), right: px(right), bottom: px(bottom) }),
     requestRecord: () => void emitTo("bar", "recorder://record").catch(() => undefined),
     onRecordRequest: (cb) => unlistenLater(listen("recorder://record", () => cb())),
     record: (opts) => invoke<void>("start_recording", { opts }),
@@ -155,6 +165,7 @@ function tauriApi(): RecorderApi {
     onChecklistWords: (cb) => unlistenLater(listen<{ words: LiveWord[] }>("checklist://words", (e) => cb(e.payload.words))),
     toggleDraw: (on) => invoke<void>("toggle_draw", { on: on ?? null }),
     toggleCursor: (hidden) => invoke<void>("toggle_cursor", { hidden: hidden ?? null }),
+    hideAll: (hidden) => invoke<void>("toggle_hide_all", { hidden: hidden ?? null }),
     drawOp: (op) => void invoke("draw_op", { op }).catch(() => undefined),
     stop: () => invoke<string>("stop_recording").then(() => undefined),
     cameraPreview: (on) =>
@@ -200,6 +211,7 @@ const FAKE_RECORDING: RecState = {
   cursorBaked: false,
   checklist: [],
   checklistNote: null,
+  uiHidden: false,
 };
 
 /** `?fake&state=recording&checklist`: two topics ticked, two open (`&note=` sets the note). */
@@ -215,11 +227,12 @@ function fakeApi(): RecorderApi {
   const error = p.get("error");
   const record = new EventTarget();
   // `?fake&state=recording&draw` starts in draw mode (design check of the tool strip); `&hidden` with the
-  // cursor hidden, `&baked` with a cursor in the picture, `&pausedfor=bank` paused by All day's never-record list.
+  // cursor hidden, `&baked` with a cursor in the picture, `&pausedfor=bank` paused by All day's never-record list,
+  // `&hideall` with Hide all on (the overlay empty, the bar one dot; `&side=tl` puts the dot top-left).
   const pausedFor = p.get("pausedfor");
   let rec: RecState =
     p.get("state") === "recording"
-      ? { ...FAKE_RECORDING, drawing: p.has("draw"), cursorHidden: p.has("hidden"), cursorBaked: p.has("baked"), checklist: p.has("checklist") ? FAKE_CHECKLIST : [], checklistNote: p.get("note"), allDay: pausedFor !== null, pausedFor, paused: pausedFor !== null || FAKE_RECORDING.paused }
+      ? { ...FAKE_RECORDING, drawing: p.has("draw"), cursorHidden: p.has("hidden"), cursorBaked: p.has("baked"), checklist: p.has("checklist") ? FAKE_CHECKLIST : [], checklistNote: p.get("note"), allDay: pausedFor !== null, pausedFor, paused: pausedFor !== null || FAKE_RECORDING.paused || p.has("paused"), uiHidden: p.has("hideall") }
       : IDLE;
   const states = new EventTarget();
   const set = async (patch: Partial<RecState>) => {
@@ -242,6 +255,7 @@ function fakeApi(): RecorderApi {
       return () => undefined;
     },
     fitBar: async () => undefined,
+    fitDot: async () => ({ right: p.get("side") !== "tl", bottom: p.get("side") !== "tl" }),
     requestRecord: () => void record.dispatchEvent(new Event("record")),
     onRecordRequest: (cb) => {
       record.addEventListener("record", cb);
@@ -275,6 +289,10 @@ function fakeApi(): RecorderApi {
     onChecklistWords: () => () => undefined,
     toggleDraw: (on) => set({ drawing: on ?? !rec.drawing }),
     toggleCursor: (hidden) => (rec.cursorBaked ? Promise.resolve() : set({ cursorHidden: hidden ?? !rec.cursorHidden })),
+    hideAll: (hidden) => {
+      const h = hidden ?? !rec.uiHidden;
+      return set(h ? { uiHidden: true, drawing: false } : { uiHidden: false });
+    },
     drawOp: () => undefined,
     stop: async () => undefined,
     cameraPreview: async () => undefined,

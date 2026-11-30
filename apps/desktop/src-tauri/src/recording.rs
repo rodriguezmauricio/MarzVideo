@@ -57,6 +57,10 @@ pub struct RecordOptionsDto {
     /// No camera, computer sound, key log or checklist then. Missing from older pages: off.
     #[serde(default)]
     pub all_day: bool,
+    /// "Start hidden": the recording starts with every recorder visual hidden (Hide all). Screen
+    /// only. Missing from older pages: off.
+    #[serde(default)]
+    pub hide_all: bool,
 }
 
 /// The checked options.
@@ -71,6 +75,7 @@ pub struct Plan {
     pub presets: Vec<ZoomPreset>,
     pub checklist: Vec<marz_capture::events::ChecklistTopic>,
     pub all_day: bool,
+    pub hide_all: bool,
 }
 
 /// The session preset id for hotkey Ctrl+n.
@@ -110,7 +115,7 @@ pub fn plan(dto: RecordOptionsDto) -> Result<Plan, String> {
     }
     presets.sort_by(|a, b| a.id.cmp(&b.id));
     let checklist = crate::checklist::topics(&dto.checklist);
-    let plan = Plan { region, mic_id: dto.mic_id, system_audio: dto.system_audio, camera_id: dto.camera_id, cursor_hidden: dto.cursor_hidden, log_keys: dto.log_keys, presets, checklist, all_day: dto.all_day };
+    let plan = Plan { region, mic_id: dto.mic_id, system_audio: dto.system_audio, camera_id: dto.camera_id, cursor_hidden: dto.cursor_hidden, log_keys: dto.log_keys, presets, checklist, all_day: dto.all_day, hide_all: dto.hide_all };
     Ok(if plan.all_day { Plan { system_audio: false, camera_id: None, log_keys: false, checklist: Vec::new(), ..plan } } else { plan })
 }
 
@@ -165,6 +170,9 @@ pub struct RecState {
     pub all_day: bool,
     /// The never-record rule that paused it now ("bank", "1Password"), or None.
     pub paused_for: Option<String>,
+    /// Hide all: every recorder visual is hidden on screen and the bar is one dot (Ctrl+Shift+A).
+    /// Screen only: nothing is logged and the video does not change.
+    pub ui_hidden: bool,
 }
 
 /// One live drawing change from the overlay. Points and width are physical pixels from the
@@ -189,6 +197,12 @@ pub fn toggle_draw(app: tauri::AppHandle, on: Option<bool>) -> Result<(), String
 #[tauri::command]
 pub fn toggle_cursor(app: tauri::AppHandle, hidden: Option<bool>) -> Result<(), String> {
     imp::hide_cursor(&app, hidden)
+}
+
+/// Hide (true), show (false) or toggle (None) every recorder visual while recording. Screen only.
+#[tauri::command]
+pub fn toggle_hide_all(app: tauri::AppHandle, hidden: Option<bool>) -> Result<(), String> {
+    imp::hide_all(&app, hidden)
 }
 
 /// Log a live drawing change (only in draw mode; points are moved from monitor to screen pixels).
@@ -550,6 +564,8 @@ mod imp {
         cursor_hidden: bool,
         checklist: Vec<crate::checklist::CheckItem>,
         checklist_note: Option<String>,
+        /// Hide all (starts at the setup's Start hidden switch).
+        ui_hidden: bool,
     }
 
     /// Lock order: `slot` alone, or `keys` alone; never both. Nothing that emits or touches a
@@ -607,6 +623,7 @@ mod imp {
             checklist_note: l.checklist_note.clone(),
             all_day: matches!(l.session, Rec::AllDay(_)),
             paused_for: l.session.auto_paused_by(),
+            ui_hidden: l.ui_hidden,
         }
     }
 
@@ -676,6 +693,9 @@ mod imp {
             Hotkey::HideCursor => {
                 let _ = hide_cursor(app, None);
             }
+            Hotkey::HideAll => {
+                let _ = hide_all(app, None);
+            }
         }
     }
 
@@ -724,6 +744,7 @@ mod imp {
         lock(&st.slot).begin_start(attempt)?;
         let topics = plan.checklist.clone();
         let cursor_hidden = plan.cursor_hidden;
+        let ui_hidden = plan.hide_all;
         let (session, presets, mic) = match open_session(app, attempt, plan) {
             Ok(s) => s,
             Err(e) => {
@@ -748,7 +769,7 @@ mod imp {
             _ => None,
         };
         let checklist = crate::checklist::items_of(&topics);
-        let early = lock(&st.slot).attach(attempt, Live { session, presets, active: None, mic, layout: LAYOUTS[0], drawing: false, cursor_hidden, checklist, checklist_note });
+        let early = lock(&st.slot).attach(attempt, Live { session, presets, active: None, mic, layout: LAYOUTS[0], drawing: false, cursor_hidden, checklist, checklist_note, ui_hidden });
         if let Some((live, msg)) = early {
             // The engine failed between its start and here: handle it as any failure.
             after_failure(app, live, msg);
@@ -1041,6 +1062,20 @@ mod imp {
         })
     }
 
+    /// Hide or show every recorder visual (None toggles). Screen only: no session call. Hiding
+    /// leaves draw mode (the strokes end there, as with Done); draw mode entered while hidden shows
+    /// the draw layer only and goes back to hidden when it is left.
+    pub fn hide_all(app: &AppHandle, to: Option<bool>) -> Result<(), String> {
+        with_live(app, |l| {
+            let hidden = to.unwrap_or(!l.ui_hidden);
+            if hidden && l.drawing {
+                l.session.draw_clear();
+                l.drawing = false;
+            }
+            l.ui_hidden = hidden;
+        })
+    }
+
     /// Log a drawing change, only while draw mode is on.
     pub fn draw_op(app: &AppHandle, op: DrawOpDto) -> Result<(), String> {
         let st = state(app);
@@ -1117,6 +1152,9 @@ mod imp {
     pub fn hide_cursor(_app: &AppHandle, _to: Option<bool>) -> Result<(), String> {
         Err(NOT_RECORDING.into())
     }
+    pub fn hide_all(_app: &AppHandle, _to: Option<bool>) -> Result<(), String> {
+        Err(NOT_RECORDING.into())
+    }
     pub fn checklist_tick(_app: &AppHandle, _id: Option<&str>, _at_us: Option<i64>, _by: &str) -> Result<(), String> {
         Err(NOT_RECORDING.into())
     }
@@ -1141,7 +1179,18 @@ mod tests {
             presets,
             checklist: vec![],
             all_day: false,
+            hide_all: false,
         }
+    }
+
+    #[test]
+    fn start_hidden_is_off_for_older_pages() {
+        let old = r#"{"mode":"full","region":{"x":0,"y":0,"w":10,"h":10},"micId":null,"cursorHidden":false,"presets":[]}"#;
+        let dto: RecordOptionsDto = serde_json::from_str(old).unwrap();
+        assert!(!plan(dto).unwrap().hide_all);
+        let new = old.replace("\"presets\"", "\"hideAll\":true,\"presets\"");
+        let dto: RecordOptionsDto = serde_json::from_str(&new).unwrap();
+        assert!(plan(dto).unwrap().hide_all);
     }
 
     #[test]

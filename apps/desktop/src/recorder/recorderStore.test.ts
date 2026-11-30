@@ -87,6 +87,18 @@ describe("recordOptions", () => {
     checklist: "  Pricing page\n\nRefunds  ",
     logKeys: true,
     allDay: false,
+    startHidden: true,
+  });
+
+  it("sends Start hidden; an older saved setup reads it as off", () => {
+    expect(recordOptions(setup("region"), MON).hideAll).toBe(true);
+    expect(recordOptions({ ...setup("region"), startHidden: false }, MON).hideAll).toBe(false);
+    const s = memory();
+    const { startHidden: _drop, ...old } = { ...defaultSetup(MON), startHidden: true };
+    s.setItem(setupKey(MON), JSON.stringify(old));
+    expect(loadSetup(s, MON).startHidden).toBe(false);
+    s.setItem(setupKey(MON), JSON.stringify({ ...defaultSetup(MON), startHidden: true }));
+    expect(loadSetup(s, MON).startHidden).toBe(true);
   });
 
   it("sends Log shortcuts; an older saved setup reads it as off", () => {

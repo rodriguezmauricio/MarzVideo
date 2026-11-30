@@ -127,6 +127,17 @@ html.bar-page #root { height: 100%; display: flex; flex-direction: column; justi
 .rr-tip { position: absolute; z-index: 30; bottom: 52px; left: 0; padding: 7px 10px; background: var(--paper); color: var(--ink); font-weight: 500; white-space: nowrap; pointer-events: none; }
 .rr-stop .rr-tip, .rr-b.tip-end .rr-tip { left: auto; right: 0; }
 
+/* ---- Hide all dot: DESIGN-SYSTEM.md "Recorder: Hide all dot". The window is the dot (plus its
+   tooltip while hovered); the dot sits in the corner nearest the monitor's edges. ---- */
+html.bar-page #root:has(> .rd-wrap) { align-items: stretch; }
+.rd-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; white-space: nowrap; }
+.rd-wrap.right { align-items: flex-end; }
+.rd-wrap.placed { position: absolute; z-index: 20; }
+.rd-dot { display: grid; place-items: center; width: 32px; height: 32px; background: var(--ink); border: 1px solid var(--paper); color: var(--paper); cursor: pointer; }
+.rd-dot > i { width: 12px; height: 12px; background: var(--rec); }
+.rd-dot.warn { color: var(--rec); }
+.rd-tip { padding: 7px 10px; background: var(--paper); color: var(--ink); font-weight: 500; pointer-events: none; }
+
 /* ---- draw mode while recording: DESIGN-SYSTEM.md "Recorder: draw mode" ---- */
 .dr-layer { position: absolute; inset: 0; z-index: 30; pointer-events: auto; }
 .dr-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }

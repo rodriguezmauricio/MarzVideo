@@ -4,7 +4,8 @@
 // the handles, the dashed borders and the preset tags. Everywhere else clicks reach the apps under
 // it. "Region" and "Add zoom" in the mode picker take the whole screen until the next drag.
 // While recording it shows only the 3px rec border, the dimming, the live preset (which can be
-// moved and resized) and the "Recording this region" chip.
+// moved and resized) and the "Recording this region" chip; with Hide all on, nothing at all (draw
+// mode still shows its layer).
 // Works in CSS pixels; the store keeps the region in physical pixels.
 import { matchesCombo } from "../settings/hotkeyMap";
 import { hotkeyNow } from "../settings/hotkeyStore";
@@ -353,7 +354,9 @@ function RecordingView({ area, full, screen, children }: { area: PxRect; full: b
   const liveRef = useRef<PxRect | null>(null);
   const [live, setLive] = useState<PxRect | null>(null);
   const drawing = useRecLive((l) => l.rec.drawing);
-  const r = active && !drawing ? (live ?? presetPx(active.rect, area)) : null;
+  // Hide all: nothing on screen and no clicks taken (the checklist keeps listening).
+  const bare = useRecLive((l) => l.rec.uiHidden);
+  const r = active && !drawing && !bare ? (live ?? presetPx(active.rect, area)) : null;
   // Draw mode takes the whole screen (mouse and keyboard) until it is left.
   useHits(rootRef, r ? edgeBands(r) : [], live !== null || drawing);
 
@@ -400,10 +403,8 @@ function RecordingView({ area, full, screen, children }: { area: PxRect; full: b
   const chip = full ? { left: 24, top: 100 } : { left: area.x, top: Math.max(0, area.y - 34) };
   return (
     <div ref={rootRef} className="rec-ov recording">
-      {dims.map((st, i) => (
-        <div key={i} className="rr-dim" style={st} />
-      ))}
-      <div className="rr-area" style={{ left: area.x, top: area.y, width: area.w, height: area.h }} />
+      {!bare && dims.map((st, i) => <div key={i} className="rr-dim" style={st} />)}
+      {!bare && <div className="rr-area" style={{ left: area.x, top: area.y, width: area.w, height: area.h }} />}
       {r && (
         <div
           className="rr-preset"
@@ -421,10 +422,12 @@ function RecordingView({ area, full, screen, children }: { area: PxRect; full: b
       )}
       {drawing && <DrawLayer />}
       <ChecklistOverlay />
-      <div className="rr-chip" style={chip}>
-        <i />
-        {full ? "Recording this screen. Autosaving every few seconds" : "Recording this region. Autosaving every few seconds"}
-      </div>
+      {!bare && (
+        <div className="rr-chip" style={chip}>
+          <i />
+          {full ? "Recording this screen. Autosaving every few seconds" : "Recording this region. Autosaving every few seconds"}
+        </div>
+      )}
       {children}
     </div>
   );

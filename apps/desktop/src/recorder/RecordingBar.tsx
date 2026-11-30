@@ -1,11 +1,11 @@
 // The bar while recording: rec square and timer, Pause, Mute mic with meter, one button per zoom
-// preset, Zoom out, Draw, Hide cursor, Stop. DESIGN-SYSTEM.md section 6 "Recorder: bar WHILE recording", mockup
+// preset, Zoom out, Draw, Hide cursor, Hide all, Stop. With Hide all on, the bar is one small dot. DESIGN-SYSTEM.md section 6 "Recorder: bar WHILE recording", mockup
 // Recorder-Recording.dc.html. Every button calls the same Rust function as its global hotkey.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "../components/Icon";
 import { hotkeyNow, useHotkeys } from "../settings/hotkeyStore";
 import { pausedForLine } from "./allDay";
-import { recorderApi } from "./recorderApi";
+import { recorderApi, type DotSide } from "./recorderApi";
 import { useRecLive } from "./recLive";
 import { sessionPresetId, useRecorder } from "./recorderStore";
 import { meterLit, METER_BARS } from "./regionMath";
@@ -21,7 +21,94 @@ const BAR_GUTTER = 16;
 /** The bar window's content: the setup until Rust reports Recording, then the recording bar. */
 export function Bar({ placed = false }: { placed?: boolean }) {
   const recording = useRecLive((l) => l.rec.recording);
-  return recording ? <RecordingBar placed={placed} /> : <SetupBar placed={placed} />;
+  const hidden = useRecLive((l) => l.rec.uiHidden);
+  if (!recording) return <SetupBar placed={placed} />;
+  return hidden ? <Dot placed={placed} /> : <RecordingBar placed={placed} />;
+}
+
+/** The Hide all dot's size and its default place: in from the monitor's bottom-right corner, above the taskbar. */
+const DOT = 32;
+const DOT_RIGHT = 16;
+const DOT_BOTTOM = 64;
+/** A press that moves less than this is a click (show all), not a drag. */
+const CLICK_PX = 4;
+
+/** Hide all: the bar as one small square (DESIGN-SYSTEM.md "Recorder: Hide all dot"). A click brings
+ * everything back, a drag moves it. The window is the dot's size, so nothing else takes clicks. */
+export function Dot({ placed = false }: { placed?: boolean }) {
+  const api = recorderApi();
+  const paused = useRecLive((l) => l.rec.paused);
+  const warning = useRecLive((l) => l.warning);
+  const key = useHotkeys((k) => k.bindings.hideAll);
+  const [tip, setTip] = useState(false);
+  const [side, setSide] = useState<DotSide>({ right: true, bottom: true });
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const press = useRef<{ x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const fit = () => {
+      void api.fitDot(wrap.offsetWidth, wrap.offsetHeight, DOT, DOT_RIGHT, DOT_BOTTOM).then(
+        (s) => setSide((o) => (o.right === s.right && o.bottom === s.bottom ? o : s)),
+        () => undefined,
+      );
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrap, { box: "border-box" });
+    return () => ro.disconnect();
+  }, [api]);
+
+  const showAll = () => void api.hideAll(false).catch(() => undefined);
+  const down = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    press.current = { x: e.screenX, y: e.screenY };
+    setTip(false);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const p = press.current;
+    if (!p || (Math.abs(e.screenX - p.x) < CLICK_PX && Math.abs(e.screenY - p.y) < CLICK_PX)) return;
+    press.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    api.dragBar();
+  };
+  const up = () => {
+    if (!press.current) return;
+    press.current = null;
+    showAll();
+  };
+
+  const text = warning ?? `${paused ? "Paused. " : ""}Show all / ${key}`;
+  const tipEl = tip && <span className="rd-tip">{text}</span>;
+  return (
+    <div
+      ref={wrapRef}
+      className={`rd-wrap${side.right ? " right" : ""}${side.bottom ? " bottom" : ""}${placed ? " placed" : ""}`}
+      style={placed ? (side.bottom ? { right: DOT_RIGHT, bottom: DOT_BOTTOM } : { left: DOT_RIGHT, top: DOT_RIGHT }) : undefined}
+    >
+      {side.bottom && tipEl}
+      <button
+        type="button"
+        className={`rd-dot${warning ? " warn" : ""}`}
+        aria-label={warning ? `Show all. ${warning}` : "Show all"}
+        onPointerEnter={() => setTip(true)}
+        onPointerLeave={() => setTip(false)}
+        onFocus={() => setTip(true)}
+        onBlur={() => setTip(false)}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={() => (press.current = null)}
+        // Keyboard only (a mouse click is handled on pointer up, so a drag is not a click).
+        onClick={(e) => e.detail === 0 && showAll()}
+      >
+        {warning ? <Icon name="alert" size={14} /> : paused ? <Icon name="pause" size={14} /> : <i />}
+      </button>
+      {!side.bottom && tipEl}
+    </div>
+  );
 }
 
 /** The design's tooltip over a bar button ("Zoom to Cart total / Ctrl+1"), shown on hover or focus. */
@@ -230,6 +317,12 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
               }
               {...tipProps}
             />
+          </button>
+          {/* Hide all: every recorder visual off the screen, the bar becomes one dot. Keeps its label on a compact bar. */}
+          <button type="button" className="rr-b tip-end" onClick={() => void api.hideAll(true).catch(() => undefined)} {...hover("hideall")}>
+            <Icon name="eyeoff" size={16} />
+            Hide all
+            <Tip id="hideall" text={`Hide everything on screen / ${keys.hideAll}`} {...tipProps} />
           </button>
           <i className="rb-sep" />
           <button type="button" className="rr-stop" disabled={stopping} onClick={stop} {...hover("stop")}>

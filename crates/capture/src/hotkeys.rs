@@ -8,7 +8,7 @@ use std::fmt;
 use std::sync::RwLock;
 
 /// Every rebindable action: id (as stored in `settings.json`), default combo, name shown to people.
-pub const ACTIONS: [(&str, &str, &str); 21] = [
+pub const ACTIONS: [(&str, &str, &str); 22] = [
     ("recordStop", "Ctrl+Shift+R", "Record and stop"),
     ("pause", "Ctrl+Shift+P", "Pause and resume"),
     ("mute", "Ctrl+Shift+M", "Mute mic"),
@@ -30,6 +30,7 @@ pub const ACTIONS: [(&str, &str, &str); 21] = [
     ("draw", "Ctrl+Shift+D", "Draw on screen"),
     ("check", "Ctrl+Shift+K", "Tick next topic"),
     ("hideCursor", "Ctrl+Shift+H", "Hide cursor"),
+    ("hideAll", "Ctrl+Shift+A", "Hide all"),
 ];
 
 /// Combos that belong to the editor or to Windows, with the reason shown when one is picked.
@@ -203,7 +204,7 @@ mod tests {
     #[test]
     fn defaults_are_valid_and_distinct() {
         let all = resolve(&BTreeMap::new()).unwrap();
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 22);
         assert!(check(&all).is_empty());
     }
 
