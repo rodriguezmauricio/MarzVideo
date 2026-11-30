@@ -212,8 +212,10 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   Checked: browser on the two-part sample at 1440 x 900 and 1280 x 720 (960 frames exported = 32 s), flash and beep
   sample across a join (5 of 5 at 0 ms), a test copy of the app on Windows: record, Record more, Record more killed
   mid-part and recovered on open, 3 parts joined by stream copy (484 + 407 + 384 = 1275 frames), YouTube export
-  21.27 s video and 21.26 s audio, frames across both joins. Not checked: his real use, a long take (disk and join time),
-  the vertical export of a project with parts, an "All day" part as part 1.
+  21.27 s video and 21.26 s audio, frames across both joins, vertical export 21.27 s at 30 fps (no camera slot in the part
+  without camera), playback across a join with the sound within 30 ms. Not checked: his real use with speech (merged
+  transcript and the new-part AI pass ran only in tests and the sample), a long take (disk and join time), R pressed for
+  real, the size-mismatch sentence on the bar, HEVC, a project whose part 1 has no camera, an "All day" take as part 1.
 - **Export fix (same branch, affects every export):** FFmpeg 8.1 needs `-r` on the piped video input; without it every
   export's video ran 1 us per frame after the first 0.83 s (seen on a one-part project too). `crates/export/src/args.rs`.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,

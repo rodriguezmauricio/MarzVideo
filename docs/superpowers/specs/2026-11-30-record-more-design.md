@@ -5,10 +5,14 @@ continue recording and keep adding recordings if I need it. UX, Don't make me th
 
 ## What he sees
 
-- The editor header has a **Record more** button (icon `record`, hotkey **R**). It saves, opens the recorder with
+- The editor header has a **Record more** button (icon `dot`, hotkey **R**). It saves, opens the recorder with
   the setup he used last, and the bar records as usual.
 - On Stop the editor comes back on the **same project**, a little longer, with the playhead at the start of the new
-  part. The AI pass runs on the new part only; what he already edited in the earlier parts stays as it is.
+  part. The AI pass runs on the new part only (once the earlier parts had their pass); what he already edited in the
+  earlier parts stays as it is.
+- A part recorded without the camera shows the screen only there (a screen-only layout block), never a black camera box.
+- Record more is refused with one sentence when the raw files were removed after an archive ("Restore the raw files
+  first.") or when the capture size differs from part 1.
 - He can repeat it as often as he wants. The timeline shows a thin marker with "Part 2", "Part 3" where a part
   starts. Preview, captions, the transcript and both exports treat the parts as one video.
 - Home shows the total length.
@@ -73,6 +77,8 @@ per GB). Archive "Remove raw files" is not offered for a project with parts (it 
 - Events: root `events.jsonl` plus each part's, shifted (`tUs`, a draw's `startUs`, a checklist tick's `atUs`).
 - Live imports per part: run in a window of that part, ids `pN-...`, appended; checklist ticks match topics by text.
 - AI pass after Record more: transcription only for parts whose transcript is missing or stale; rules and the AI
-  provider only see the new part; AI edits before it stay.
-- Timeline: a 1 px rule in `--ink-3` across the lanes at each part start with a "PART N" label (Martian Mono, 11px).
+  provider only see the new part (when an earlier pass ran; else the whole video); AI edits before it stay, cuts meet
+  at the join. A part recovered after a crash gets its pass when he presses Edit with AI.
+- A part that cannot be read (killed before its first frame) is left out; the project still opens.
+- Timeline: a 1 px rule in `faint` across the lanes at each part start with a "PART N" label (Martian Mono, 11px).
 - Browser: the button shows; without the app it says "Recording needs the app." The sample `demo-parts` has two parts.

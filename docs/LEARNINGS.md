@@ -13,6 +13,7 @@
 - [2026-11-19] [claude] Preview drags (zoom area, strokes, camera bubble) must `preventDefault()` on pointerdown: after an earlier drag left a text selection, the next press started a native drag, the browser fired `pointercancel` after one move and the drag stopped short. Only visible in a second drag in a row, so test two drags.
 
 ## Deferred from the M1 editor review (minor; status per line)
+- Record more (2026-11-30): archive "Remove raw files" is refused for a project with parts (parts' raw files and the joined copies are not handled yet); an "All day" take as part 1 is not checked; the joined copies cost about one extra copy of the screen and camera on disk; Home shows the old length until a part recovered after a crash is opened.
 
 - Fixed 2026-11-19: mic offset above 40 ms played the first stretch twice. A track whose offset is still ahead now waits at 0 and starts on time (`audioStep` in `playback/clock.ts`). Checked in Edge with a 0.5 s offset.
 - Fixed 2026-11-19: leaving an unchanged inspector time cell commits nothing (`editedTimeUs`), so no rounding and no undo step. `updateZoom` with identical values was already a no-op (`mapById`).
