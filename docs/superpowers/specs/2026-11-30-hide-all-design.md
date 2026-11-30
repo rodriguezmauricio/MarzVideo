@@ -52,7 +52,7 @@ recording starts), so there is no camera window to hide while recording.
 ## Hotkey
 
 Action `hideAll`, default Ctrl+Shift+A ("A" for all), name "Hide all", in `crates/capture/src/hotkeys.rs` ACTIONS
-and `apps/desktop/src/settings/hotkeyMap.ts` (22 actions both); Windows hotkey id 22. Onboarding lists it.
+and `apps/desktop/src/settings/hotkeyMap.ts` (22 actions both); Windows hotkey id 22. Settings lists it with the other hotkeys; the intro does not (its list would scroll at 1280 x 720).
 The keypress log already skips the recorder hotkeys, so it is never logged.
 
 ## Bar button (DESIGN-SYSTEM.md "Recorder: bar WHILE recording")

@@ -357,6 +357,13 @@ function RecordingView({ area, full, screen, children }: { area: PxRect; full: b
   // Hide all: nothing on screen and no clicks taken (the checklist keeps listening).
   const bare = useRecLive((l) => l.rec.uiHidden);
   const r = active && !drawing && !bare ? (live ?? presetPx(active.rect, area)) : null;
+  // Hide all during a drag of the live zoom box: drop the drag, so the overlay lets the mouse go.
+  useEffect(() => {
+    if (!bare) return;
+    dragRef.current = null;
+    liveRef.current = null;
+    setLive(null);
+  }, [bare]);
   // Draw mode takes the whole screen (mouse and keyboard) until it is left.
   useHits(rootRef, r ? edgeBands(r) : [], live !== null || drawing);
 

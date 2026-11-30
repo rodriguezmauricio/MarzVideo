@@ -26,7 +26,6 @@ const KEYS: { name: string; ids: ActionId[] }[] = [
   { name: "Zoom out", ids: ["zoomOut"] },
   { name: "Draw on screen", ids: ["draw"] },
   { name: "Tick next topic", ids: ["check"] },
-  { name: "Hide all while recording", ids: ["hideAll"] },
   { name: "Camera layouts", ids: ["layout1", "layout5"] },
 ];
 

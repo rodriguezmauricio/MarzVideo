@@ -206,9 +206,10 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   "Start hidden" switch on the setup chip line (remembered with the setup). Screen only: `RecState.uiHidden`, nothing logged,
   no format change. Code: `RecordingBar.tsx` (`Dot`), `Overlay.tsx`, `recorder.rs` (`fit_dot`, `dot_placement`),
   `recording.rs` (`toggle_hide_all`). Checked: fake pages at 1440 x 900 and 1280 x 720, two real takes in a test copy of the
-  app with simulated clicks and keys ("Hide all test 1" and "2"): overlay empty, bar window 39 x 39 px, clicks at the old bar
-  spot reach the app below, hotkey both ways, dot click, drag, tooltip, draw and pause while hidden, take opens. Not checked:
-  his own hands and eyes, a second monitor.
+  app with simulated clicks and keys ("Hide all test 2" and "3"; test 1 was before a fix): overlay empty, bar window 39 x 39 px,
+  clicks at the old bar spot reach the app below, hotkey both ways, dot click, drag, tooltip, draw and pause while hidden,
+  Start hidden opens on the dot and stays on for the next recording, takes open. Not checked: his own hands and eyes, a
+  second monitor. Another app's always-on-top bar (FenceCraft) can cover the dot's corner.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and
