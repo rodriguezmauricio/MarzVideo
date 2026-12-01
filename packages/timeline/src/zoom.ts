@@ -8,6 +8,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 export function ease(name: Zoom["easing"], p: number): number {
   const t = clamp(p, 0, 1);
   if (name === "linear") return t;
+  if (name === "easeOutCubic") return 1 - Math.pow(1 - t, 3);
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
@@ -39,6 +40,13 @@ export function clampRect(r: Rect): Rect {
   const w = clamp(r.w, MIN_RECT_SIZE, 1);
   const h = clamp(r.h, MIN_RECT_SIZE, 1);
   return { x: clamp(r.x, 0, 1 - w), y: clamp(r.y, 0, 1 - h), w, h };
+}
+
+/** The same centre with a new width (a share of the source width), in the output's aspect: "zoom more"
+ * or "zoom less" on one zoom. */
+export function rectWithWidth(r: Rect, width: number, aspect: number, source: { width: number; height: number }): Rect {
+  const k = source.width / (aspect * source.height);
+  return lockAspect({ x: r.x + r.w / 2 - width / 2, y: r.y + r.h / 2 - (width * k) / 2, w: width, h: width * k }, aspect, source);
 }
 
 /** Make the rect's pixel aspect equal `aspect`, keeping its center, inside the unit square. */

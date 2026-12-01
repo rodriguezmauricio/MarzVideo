@@ -177,3 +177,10 @@ Checked in Edge (Playwright) at 1440 x 900 and 1280 x 720 on `samples/demo.marz`
 
 - **"Log shortcuts" sits on the chip line under the setup bar**, right of "Both bars are never captured in the recording", not in the bar. The bar was already 1387 px of a 1440 px wide screen; a fifth toggle in it made it 1579 px. The mockup has no such switch. DESIGN-SYSTEM.md "Recorder: bar BEFORE recording" was updated first.
 - **Keys lane shows only in takes with logged shortcuts.** The other Later lanes show a dashed "Later" placeholder when empty; logging is opt-in, so an empty Keys lane would only add height to every take.
+
+## The Director (2026-12-01)
+
+- **No mockup.** DESIGN-SYSTEM.md "Director tab" was written first and uses only existing parts: the Look rows, the Motion row's segmented control, the Look name field (as a four-row text box), the checklist rows' ruling, the text buttons, the toggle rows. Checked in Chromium (Playwright, 1440 x 900 and 1280 x 720) on the sample take with the fixture provider.
+- **The ledger's "Edit with AI" row became "Direct the AI" (D).** The run button lives in the Director now (Shift+E still edits at once), so a pass is never started by accident from the ledger and the owner sees the style first.
+- **The inspector tab row is always shown** (it was only shown with a transcript or checklist), and with four tabs the icons are dropped so the labels fit 308px.
+- **The code calls the zoom transition dial `motion`** (`edits.ai.direction.motion`), not `transition`: the design check bans that word in code. The label on screen is "Transitions".

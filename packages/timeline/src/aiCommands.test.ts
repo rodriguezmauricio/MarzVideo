@@ -1,4 +1,4 @@
-import { aiEdits, captionEdits, DEFAULT_AI_EDITS, parseProject, type Cut, type Project, type Zoom } from "@marz/format";
+import { aiEdits, captionEdits, DEFAULT_AI_DIRECTION, DEFAULT_AI_EDITS, parseProject, type Cut, type Project, type Zoom } from "@marz/format";
 import { describe, expect, test } from "vitest";
 import {
   addCut,
@@ -7,6 +7,8 @@ import {
   removeCut,
   removeZoom,
   replaceAutoZooms,
+  restoreAiRejected,
+  setAiDirection,
   setAiKinds,
   setAiPace,
   setCaptionHidden,
@@ -208,5 +210,45 @@ describe("caption fixes", () => {
   test("caption changes are not counted as touched ranges", () => {
     const a = base();
     expect(touchedRanges(a, setCaptionText("w1", "x")(a))).toEqual([]);
+  });
+});
+
+describe("the Director commands", () => {
+  const base = (rejected: unknown[] = []) =>
+    parseProject({
+      version: 1,
+      id: "p",
+      name: "t",
+      createdAt: "2026-12-01T00:00:00Z",
+      durationUs: 60_000_000,
+      source: { width: 1920, height: 1080, fps: 30 },
+      tracks: { screen: { file: "screen.mp4", offsetUs: 0 } },
+      output: { width: 1920, height: 1080, fps: 30 },
+      edits: {
+        zooms: [{ id: "mine", startUs: 1_000_000, endUs: 3_000_000, rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, easeInUs: 0, easeOutUs: 0, easing: "linear", origin: "manual" }],
+        ai: { ...DEFAULT_AI_EDITS, rejected },
+      },
+    });
+  const rebuiltZoom = { id: "ai-zoom-k1", startUs: 10_000_000, endUs: 12_000_000, rect: { x: 0.2, y: 0.2, w: 0.5, h: 0.5 }, easeInUs: 180_000, easeOutUs: 280_000, easing: "easeOutCubic" as const, origin: "ai" as const, candidateId: "k1" };
+  const dir = { ...DEFAULT_AI_DIRECTION, style: "punchy", energy: 5 as const, motion: "snap" as const };
+
+  test("setAiDirection stores the direction and pace, swaps the AI zooms, keeps the owner's", () => {
+    const p = setAiDirection(dir, 120_000, { cuts: [], zooms: [rebuiltZoom] })(base());
+    expect(aiEdits(p).direction).toEqual(dir);
+    expect(aiEdits(p).paceUs).toBe(120_000);
+    expect(p.edits.zooms.map((z) => z.id)).toEqual(["mine", "ai-zoom-k1"]);
+  });
+
+  test("the same direction again changes nothing (no extra undo step)", () => {
+    const once = setAiDirection(dir, undefined, { cuts: [], zooms: [rebuiltZoom] })(base());
+    expect(setAiDirection(dir, undefined, { cuts: [], zooms: [rebuiltZoom] })(once)).toBe(once);
+  });
+
+  test("restoreAiRejected forgets the removals and brings the rebuilt edits back", () => {
+    const p = base([{ kind: "zoom", candidateId: "k1" }]);
+    const r = restoreAiRejected({ cuts: [], zooms: [rebuiltZoom] })(p);
+    expect(aiEdits(r).rejected).toEqual([]);
+    expect(r.edits.zooms.some((z) => z.id === "ai-zoom-k1")).toBe(true);
+    expect(restoreAiRejected({ cuts: [], zooms: [] })(base())).toEqual(base());
   });
 });

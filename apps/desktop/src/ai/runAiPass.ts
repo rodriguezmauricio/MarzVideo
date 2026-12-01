@@ -3,8 +3,10 @@ import {
   buildAiEdits,
   chunkInput,
   cleanWords,
-  DEFAULT_SILENCE_GAP_US,
+  digestScreen,
+  EMPTY_DIGEST,
   EMPTY_RESULT,
+  GAP_US,
   levelCuts,
   matchTopics,
   mergeResults,
@@ -14,17 +16,20 @@ import {
   type AiProvider,
   type AiResult,
   type Levels,
+  type ScreenDigest,
+  type ScreenScan,
 } from "@marz/autoedit";
-import { aiEdits, checklistItems, type MarzEvent, type Project, type Transcript, type Word } from "@marz/format";
+import { aiDirection, aiEdits, checklistItems, type MarzEvent, type Project, type Transcript, type Word } from "@marz/format";
 import { applyAiPass, coverOpenItems, touchedRanges, type History } from "@marz/timeline";
 
 export type AiStatus =
   | { step: "transcribing"; pct: number }
+  | { step: "scanning" }
   | { step: "editing" }
   | { step: "done"; cuts: number; zooms: number; captions: boolean }
   | { step: "nothing" };
 
-export type AiOutcome = { warnings: string[]; words: Word[]; applied: boolean };
+export type AiOutcome = { warnings: string[]; words: Word[]; applied: boolean; screen: ScreenDigest };
 
 /** Why transcription did not give a transcript. */
 export class TranscribeFailure extends Error {
@@ -61,6 +66,8 @@ export type AiPassDeps = {
   transcribe: ((onPct: (pct: number) => void, signal: AbortSignal) => Promise<void>) | null;
   readTranscript: () => Promise<Transcript | null>;
   readLevels: () => Promise<Levels | null>;
+  /** The screen scan on the source clock (null: no scan, e.g. in a browser). A failure is not fatal. */
+  scan?: (() => Promise<ScreenScan | null>) | null;
   onStatus: (s: AiStatus) => void;
   signal: AbortSignal;
   now?: () => Date;
@@ -89,7 +96,7 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
   const { history, events, provider, signal, onStatus } = deps;
   const warnings: string[] = [];
   const snapshot = history.current;
-  const none: AiOutcome = { warnings, words: [], applied: false };
+  const none: AiOutcome = { warnings, words: [], applied: false, screen: EMPTY_DIGEST };
 
   const levels = await deps.readLevels().catch(() => null);
   if (aborted(signal)) return none;
@@ -117,16 +124,35 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
   if (!provider && deps.providerNote && words.length > 0) warnings.push(deps.providerNote);
   const project = history.current;
   const settings = aiEdits(project);
+  const direction = aiDirection(project);
+  const silenceGapUs = GAP_US[direction.gap];
   const durationUs = project.durationUs;
 
   // No transcript at all (failed, declined, no mic): silences from the mic level only.
-  const fallbackSpans = !transcript && levels ? levelCuts(levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }) : undefined;
+  const fallbackSpans = !transcript && levels ? levelCuts(levels, { silenceGapUs, paceUs: settings.paceUs, durationUs }) : undefined;
   if (words.length === 0 && !fallbackSpans) {
     onStatus({ step: "nothing" });
-    return { warnings, words, applied: false };
+    return { warnings, words, applied: false, screen: EMPTY_DIGEST };
   }
 
-  const candidates = zoomCandidates(events, project);
+  // What happens on screen: numbers only (which cells of the picture changed, when).
+  let screen: ScreenDigest = EMPTY_DIGEST;
+  let scanned = false;
+  if (deps.scan && snapshot.tracks.screen) {
+    onStatus({ step: "scanning" });
+    try {
+      const scan = await deps.scan();
+      if (scan) {
+        screen = digestScreen(scan);
+        scanned = true;
+      }
+    } catch (e) {
+      console.warn("screen scan failed", e);
+    }
+    if (aborted(signal)) return none;
+  }
+
+  const candidates = zoomCandidates(events, project, screen);
   let ai: AiResult | null = null;
   let aiFailed = false;
   if (provider && words.length > 0) {
@@ -134,8 +160,12 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
     const input = {
       words,
       sections: transcript?.sections ?? [],
-      ruleCuts: ruleCuts(words, levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }),
+      ruleCuts: ruleCuts(words, levels, { silenceGapUs, paceUs: settings.paceUs, durationUs }),
       candidates,
+      direction,
+      scenes: screen.scenes,
+      scanned,
+      durationUs,
     };
     try {
       const results: AiResult[] = [];
@@ -163,7 +193,7 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
     const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates }) : null;
     ai = v && !("refused" in v) ? v : null;
   }
-  const next = buildAiEdits({ project: current, words, levels, candidates, ai, fallbackSpans });
+  const next = buildAiEdits({ project: current, words, levels, candidates, ai, fallbackSpans, events, scenes: screen.scenes });
   // No AI answer (it failed, or there were no words to send): zooms stay as they were.
   if (!ai) next.zooms = current.edits.zooms.filter((z) => z.origin === "ai" || z.origin === "auto");
 
@@ -190,6 +220,7 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
         provider: provider?.name ?? "none",
         model: provider?.model ?? "",
         languages,
+        direction,
         result: ai,
       },
     )(p)),
@@ -198,7 +229,7 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
   const nCuts = after.edits.cuts.filter((c) => c.origin === "ai").length;
   const nZooms = after.edits.zooms.filter((z) => z.origin === "ai").length;
   onStatus({ step: "done", cuts: nCuts, zooms: nZooms, captions: words.length > 0 && settings.kinds.captions });
-  return { warnings, words, applied: after !== before };
+  return { warnings, words, applied: after !== before, screen };
 }
 
 /** "AI edit: 23 cuts, 6 zooms, captions. Ctrl+Z undoes it": names only what happened. */
@@ -213,6 +244,8 @@ export function doneText(s: { cuts: number; zooms: number; captions: boolean }):
 export const statusText = (s: AiStatus): string =>
   s.step === "transcribing"
     ? `Transcribing ${Math.round(s.pct * 100)}%`
+    : s.step === "scanning"
+      ? "Looking at the screen"
     : s.step === "editing"
       ? "Editing with AI"
       : s.step === "nothing"

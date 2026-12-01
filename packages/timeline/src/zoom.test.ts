@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Rect, Zoom } from "@marz/format";
-import { clampRect, ease, FULL_RECT, lockAspect, zoomRectAt } from "./zoom";
+import { clampRect, ease, FULL_RECT, lockAspect, rectWithWidth, zoomRectAt } from "./zoom";
 
 const rect: Rect = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
 const zoom = (over: Partial<Zoom> = {}): Zoom => ({
@@ -102,5 +102,28 @@ describe("lockAspect", () => {
     expect(r.x).toBeGreaterThanOrEqual(0);
     expect(r.x + r.w).toBeLessThanOrEqual(1 + 1e-9);
     expect(r.y + r.h).toBeLessThanOrEqual(1 + 1e-9);
+  });
+});
+
+describe("rectWithWidth", () => {
+  const source = { width: 1920, height: 1080 };
+  test("keeps the centre and the output aspect while the width changes", () => {
+    const r = rectWithWidth({ x: 0.3, y: 0.3, w: 0.4, h: 0.4 * (1920 / 1080) / (16 / 9) }, 0.7, 16 / 9, source);
+    expect(r.w).toBeCloseTo(0.7);
+    expect(r.x + r.w / 2).toBeCloseTo(0.5);
+    expect((r.w * 1920) / (r.h * 1080)).toBeCloseTo(16 / 9);
+  });
+  test("stays inside the screen near an edge", () => {
+    const r = rectWithWidth({ x: 0.85, y: 0.1, w: 0.15, h: 0.15 }, 0.35, 16 / 9, source);
+    expect(r.x + r.w).toBeLessThanOrEqual(1.0000001);
+    expect(r.x).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("easeOutCubic", () => {
+  test("starts fast and lands softly", () => {
+    expect(ease("easeOutCubic", 0)).toBe(0);
+    expect(ease("easeOutCubic", 1)).toBe(1);
+    expect(ease("easeOutCubic", 0.3)).toBeGreaterThan(ease("easeInOutCubic", 0.3));
   });
 });

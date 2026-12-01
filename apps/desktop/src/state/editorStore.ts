@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { cameraScenes, checklistEdits, checklistItems, cursorSections, keyItems, EMPTY_ARCHIVE_STATE, parseArchiveState, type ArchiveState, drawingStrokes, parseProject, verticalEdits, serializeProject, type CaptionPresetId, type MarzEvent, type Project, type Section, type Word } from "@marz/format";
-import type { Levels } from "@marz/autoedit";
+import { EMPTY_DIGEST, type Levels, type ScreenDigest } from "@marz/autoedit";
 import type { AiStatus } from "../ai/runAiPass";
 import { applyLook, History, importLiveChecklist, importLiveCursor, importLiveDrawings, importLiveLayouts, importLiveKeys, type Command } from "@marz/timeline";
 import { defaultLookFor } from "../looks/lookFile";
@@ -10,7 +10,7 @@ import type { ProjectStorage } from "../storage/types";
 import { withMedia } from "../storage/withMedia";
 import { loadEventsOrEmpty } from "./loadEvents";
 
-export type InspectorTab = "edit" | "transcript" | "checklist";
+export type InspectorTab = "edit" | "director" | "transcript" | "checklist";
 
 export type Selection = { kind: "zoom" | "cut" | "word" | "layout" | "cursor" | "key" | "drawing" | "frame" | "camera"; id: string } | null;
 
@@ -87,6 +87,9 @@ type EditorState = {
   ai: AiUi;
   setAi: (patch: Partial<AiUi>) => void;
   setTranscript: (words: Word[], sections: Section[], levels: Levels | null) => void;
+  /** What the screen scan found (changes on screen, page changes): empty until an AI pass in the app scanned it. */
+  screen: ScreenDigest;
+  setScreen: (screen: ScreenDigest) => void;
   select: (sel: Selection) => void;
   /** Bumped by seek so the player knows a jump was requested, as opposed to a normal playback tick. */
   seekRequest: { us: number; n: number };
@@ -148,6 +151,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   ai: IDLE_AI,
   setAi: (patch) => set({ ai: { ...get().ai, ...patch } }),
   setTranscript: (words, sections, levels) => set({ words, sections, levels }),
+  screen: EMPTY_DIGEST,
+  setScreen: (screen) => set({ screen }),
   seekRequest: { us: 0, n: 0 },
 
   async load(storage) {
@@ -214,6 +219,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         words: [],
         sections: [],
         levels: null,
+        screen: EMPTY_DIGEST,
         ai: IDLE_AI,
         inspectorTab: flagChecklist ? "checklist" : "edit",
         lookNote: look && project !== imported ? `Opened with ${look.name}, the default look.` : null,

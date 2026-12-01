@@ -1,3 +1,4 @@
+import { cleanDirection, zoomBudget } from "../direction";
 import { norm } from "../fillers";
 import { AiProviderError, type AiProvider, type AiResult, type EditPassInput } from "./types";
 
@@ -19,7 +20,10 @@ export class FakeProvider implements AiProvider {
     });
     const words = input.words;
     const texts = words.map((w) => norm(w.text));
-    const result: AiResult = { mistakes: [], contextFillers: [], zooms: [] };
+    const result: AiResult = { mistakes: [], contextFillers: [], zooms: [], emphasis: [] };
+    const dir = cleanDirection(input.direction);
+    const budget = input.durationUs ? zoomBudget(dir.energy, input.durationUs) : dir.energy;
+    const noZoom = /\b(no|sem|nenhum)\s+zoom/i.test(dir.brief);
 
     // A restart: the same three words again within a few words; cut the first try.
     for (let i = 0; i + 3 < texts.length; i++) {
@@ -32,13 +36,20 @@ export class FakeProvider implements AiProvider {
       }
     }
     for (let i = 0; i < texts.length; i++) if (texts[i] === "tipo") result.contextFillers.push(words[i]!.id);
-    for (const c of input.candidates) {
+    // Candidates with words over them zoom on those words; a silent change zooms on its own span.
+    const scenes = input.scenes ?? [];
+    for (const c of noZoom ? [] : input.candidates) {
+      if (result.zooms.length >= budget) break;
+      if (scenes.some((t) => t > c.startUs && t < c.endUs)) continue;
       const over = words.filter((w) => w.endUs > c.startUs - 1_000_000 && w.startUs < c.endUs + 1_000_000);
-      if (over.length > 0) {
-        result.zooms.push({ candidateId: c.id, fromWordId: over[0]!.id, toWordId: over[over.length - 1]!.id });
-        break;
-      }
+      const note = c.note ?? "what you point at";
+      if (over.length > 0) result.zooms.push({ candidateId: c.id, fromWordId: over[0]!.id, toWordId: over[over.length - 1]!.id, why: note });
+      else if (c.kind === "change") result.zooms.push({ candidateId: c.id, fromWordId: null, toWordId: null, why: note });
     }
+    // Comedy and punchy styles punch in on exclamations and questions.
+    if (!noZoom && (dir.style === "funny" || dir.style === "punchy"))
+      for (let i = 0; i < words.length && result.zooms.length + result.emphasis.length < budget; i++)
+        if (/[!?]$/.test(words[i]!.text)) result.emphasis.push({ fromWordId: words[i]!.id, toWordId: words[i]!.id, why: words[i]!.text.endsWith("?") ? "the question" : "the punchline" });
     return result;
   }
 }

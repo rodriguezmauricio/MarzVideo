@@ -1,6 +1,5 @@
 import { useEditorStore } from "../state/editorStore";
 import { addCutAtPlayhead, addLayoutAtPlayhead, addZoomAtPlayhead, deleteSelection, runAutoZoom } from "../state/actions";
-import { startAiPass } from "../ai/aiActions";
 import { Icon, type IconName } from "./Icon";
 
 function LedgerRow(props: {
@@ -42,6 +41,8 @@ export function Toolbar({ horizontal = false }: { horizontal?: boolean }) {
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const aiRunning = useEditorStore((s) => s.ai.running || s.ai.ask !== null);
+  const tab = useEditorStore((s) => s.inspectorTab);
+  const setTab = useEditorStore((s) => s.setInspectorTab);
 
   // `project` changes on every undo/redo/apply, so reading canUndo/canRedo here stays current.
   void project;
@@ -53,8 +54,8 @@ export function Toolbar({ horizontal = false }: { horizontal?: boolean }) {
       <LedgerRow icon="cut" label="Add cut" hotkey="C" onClick={addCutAtPlayhead} />
       {project?.tracks.camera && <LedgerRow icon="layout" label="Add layout" hotkey="L" onClick={addLayoutAtPlayhead} />}
       <LedgerRow icon="auto" label="Auto zoom" hotkey="A" onClick={runAutoZoom} disabled={noEvents} />
-      <LedgerRow icon="ai" label="Edit with AI" hotkey="Shift+E" onClick={() => void startAiPass()} disabled={aiRunning}
-        tip={aiRunning ? "AI edit is running" : undefined} />
+      <LedgerRow icon="ai" label="Direct the AI" hotkey="D" onClick={() => setTab("director")} on={tab === "director"}
+        tip={aiRunning ? "AI edit is running" : "Pick a style, say what you want. Shift+E edits at once"} />
       <LedgerRow icon="trash" label="Delete" hotkey="Del" onClick={deleteSelection} disabled={!selection || selection.kind === "word" || selection.kind === "camera"} />
       <LedgerRow icon="undo" label="Undo" hotkey="Ctrl+Z" onClick={undo} disabled={!history.canUndo} />
       <LedgerRow icon="redo" label="Redo" hotkey="Ctrl+Shift+Z" onClick={redo} disabled={!history.canRedo} />

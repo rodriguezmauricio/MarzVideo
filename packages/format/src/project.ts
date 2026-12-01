@@ -33,7 +33,7 @@ const tolerant = (
   return o;
 };
 
-const EASINGS = ["linear", "easeInOutCubic"] as const;
+const EASINGS = ["linear", "easeInOutCubic", "easeOutCubic"] as const;
 const ZOOM_ORIGINS = ["live", "auto", "manual", "ai"] as const;
 const CUT_ORIGINS = ["manual", "ai"] as const;
 const CUT_REASONS = ["silence", "filler", "mistake"] as const;
@@ -54,8 +54,10 @@ const ZoomSchema = z.preprocess(
       easeOutUs: Us,
       easing: z.enum(EASINGS),
       origin: z.enum(ZOOM_ORIGINS),
-      /** The zoom candidate an AI zoom was picked from (`k1..kN`). */
+      /** The zoom candidate an AI zoom was picked from (`k1..kN`, `d`, `c`, or `e` for an emphasis punch-in). */
       candidateId: z.string().optional(),
+      /** Why the AI zoomed here, a few words (shown in the Director's decisions list). */
+      why: z.string().optional(),
     })
     .passthrough(),
 );
@@ -75,6 +77,8 @@ const CutSchema = z.preprocess(
       origin: z.enum(CUT_ORIGINS).optional(),
       /** Why the AI pass cut it. An unknown reason is dropped from the type but kept on save. */
       reason: z.enum(CUT_REASONS).optional(),
+      /** The AI's own few words about a mistake cut (e.g. "restarted sentence"). */
+      why: z.string().optional(),
     })
     .passthrough(),
 );
@@ -132,6 +136,10 @@ const RejectedAiEditSchema = z.union([
   z.object({ kind: z.literal("zoom"), candidateId: z.string() }).passthrough(),
 ]);
 
+/** The Director: how the AI pass should edit (style, dials, free-text brief). All optional on disk;
+ * `aiDirection(p)` fills the defaults, which reproduce the pre-Director behaviour. */
+const AiDirectionSchema = z.object({}).passthrough();
+
 /** `edits.ai`: the AI pass settings and memory. `lastResult` is the AI provider's validated answer,
  * typed by `@marz/autoedit` (opaque here). */
 const AiEditsSchema = z
@@ -144,6 +152,8 @@ const AiEditsSchema = z
       .passthrough()
       .optional(),
     lastResult: z.unknown().optional(),
+    /** Optional (added 2026-12-01, the Director). Absent: `DEFAULT_AI_DIRECTION`. */
+    direction: AiDirectionSchema.optional(),
   })
   .passthrough();
 
@@ -330,9 +340,30 @@ export type AiEdits = {
   paceUs: number;
   kinds: AiKinds;
   rejected: RejectedAiEdit[];
-  lastRun?: { at: string; provider: string; model: string; languages: string[] };
+  lastRun?: { at: string; provider: string; model: string; languages: string[]; direction?: AiDirection };
   lastResult?: unknown;
+  direction?: Partial<AiDirection>;
 };
+
+export const AI_DEPTHS = ["subtle", "medium", "deep"] as const;
+export const AI_MOTIONS = ["smooth", "snap", "slow"] as const;
+export const AI_GAPS = ["tight", "normal", "loose"] as const;
+export type AiDepth = (typeof AI_DEPTHS)[number];
+export type AiMotion = (typeof AI_MOTIONS)[number];
+export type AiGap = (typeof AI_GAPS)[number];
+/** How the AI pass edits: a style (id from `@marz/autoedit` EDIT_STYLES, or "custom"), four dials and
+ * a free-text brief from the owner. Unknown values on disk read as the defaults. */
+export type AiDirection = {
+  style: string;
+  /** 1 to 5: how many zooms and punch-ins the AI may place. */
+  energy: 1 | 2 | 3 | 4 | 5;
+  depth: AiDepth;
+  motion: AiMotion;
+  /** How long a silence must be before it is cut. */
+  gap: AiGap;
+  brief: string;
+};
+export const DEFAULT_AI_DIRECTION: AiDirection = { style: "clean", energy: 3, depth: "medium", motion: "smooth", gap: "normal", brief: "" };
 
 export const DEFAULT_AI_EDITS: AiEdits = {
   paceUs: 300_000,
@@ -358,6 +389,21 @@ export const DEFAULT_CAPTION_STYLES: Record<CaptionPresetId, CaptionStyleChoice>
 };
 
 export const DEFAULT_CAPTION_EDITS: CaptionEdits = { overrides: {}, hidden: [], breaks: {}, styles: {} };
+
+/** The Director settings in force: what is on disk over the defaults, unknown values ignored. */
+export function aiDirection(p: Project): AiDirection {
+  const d = (aiEdits(p).direction ?? {}) as Record<string, unknown>;
+  const pick = <T extends string>(v: unknown, known: readonly T[], fallback: T): T => (typeof v === "string" && (known as readonly string[]).includes(v) ? (v as T) : fallback);
+  const e = typeof d.energy === "number" && d.energy >= 1 && d.energy <= 5 ? (Math.round(d.energy) as AiDirection["energy"]) : DEFAULT_AI_DIRECTION.energy;
+  return {
+    style: typeof d.style === "string" && d.style ? d.style : DEFAULT_AI_DIRECTION.style,
+    energy: e,
+    depth: pick(d.depth, AI_DEPTHS, DEFAULT_AI_DIRECTION.depth),
+    motion: pick(d.motion, AI_MOTIONS, DEFAULT_AI_DIRECTION.motion),
+    gap: pick(d.gap, AI_GAPS, DEFAULT_AI_DIRECTION.gap),
+    brief: typeof d.brief === "string" ? d.brief.slice(0, 1200) : "",
+  };
+}
 
 /** The AI settings in force: `edits.ai`, or the defaults. */
 export function aiEdits(p: Project): AiEdits {

@@ -1,5 +1,5 @@
-import { AiProviderError, FakeProvider, type AiProvider, type Levels } from "@marz/autoedit";
-import { checklistItems, parseProject, parseTranscript, type Project, type Transcript, type Word } from "@marz/format";
+import { AiProviderError, FakeProvider, type AiProvider, type EditPassInput, type Levels, type ScreenScan } from "@marz/autoedit";
+import { checklistItems, DEFAULT_AI_EDITS, parseProject, parseTranscript, type Project, type Transcript, type Word } from "@marz/format";
 import { addCut, History, importLiveChecklist } from "@marz/timeline";
 import { describe, expect, test, vi } from "vitest";
 import { runAiPass, statusText, TranscribeFailure, type AiPassDeps, type AiStatus } from "./runAiPass";
@@ -132,7 +132,7 @@ describe("runAiPass", () => {
   test("a refused AI answer warns with the bad result sentence", async () => {
     const greedy: AiProvider = {
       name: "x", model: "y",
-      editPass: async (input) => ({ mistakes: [{ fromWordId: input.words[0]!.id, toWordId: input.words.at(-1)!.id, why: "all" }], contextFillers: [], zooms: [] }),
+      editPass: async (input) => ({ mistakes: [{ fromWordId: input.words[0]!.id, toWordId: input.words.at(-1)!.id, why: "all" }], contextFillers: [], zooms: [], emphasis: [] }),
     };
     const out = await runAiPass(deps({ provider: greedy }));
     expect(out.warnings).toEqual(["AI result looked wrong. Mistakes and AI zooms were skipped."]);
@@ -203,5 +203,60 @@ describe("runAiPass", () => {
     await runAiPass(d);
     expect(transcribe).not.toHaveBeenCalled();
     expect(d.statuses.at(-1)).toEqual({ step: "nothing" });
+  });
+});
+
+
+describe("runAiPass with the screen scan and a direction", () => {
+  /** A dialog opens bottom-right at 4 s and stays for 2 s; the whole page changes at 12 s. */
+  const scan = (): ScreenScan => {
+    const block: Array<[number, number]> = [];
+    for (let r = 10; r <= 16; r++) for (let c = 20; c <= 29; c++) block.push([r * 32 + c, 70]);
+    const all: Array<[number, number]> = Array.from({ length: 32 * 18 }, (_, i) => [i, 90]);
+    return {
+      cols: 32,
+      rows: 18,
+      stepUs: 500_000,
+      samples: [
+        { tUs: 4 * S, active: block },
+        { tUs: 4.5 * S, active: block },
+        { tUs: 5 * S, active: block },
+        { tUs: 12 * S, active: all },
+      ],
+    };
+  };
+
+  test("the scan becomes zoom candidates and scene times in what the AI is asked", async () => {
+    const seen: EditPassInput[] = [];
+    const d = deps({
+      scan: async () => scan(),
+      provider: { name: "spy", model: "m", editPass: async (input) => (seen.push(input), { mistakes: [], contextFillers: [], zooms: [], emphasis: [] }) },
+    });
+    const out = await runAiPass(d);
+    expect(d.statuses.map((s) => s.step)).toContain("scanning");
+    expect(statusText({ step: "scanning" })).toBe("Looking at the screen");
+    expect(seen[0]!.scanned).toBe(true);
+    expect(seen[0]!.scenes).toEqual([12 * S]);
+    expect(seen[0]!.candidates.find((c) => c.kind === "change")).toMatchObject({ id: "c1", note: expect.stringContaining("bottom-right") });
+    expect(out.screen.scenes).toEqual([12 * S]);
+  });
+
+  test("a failed scan does not stop the pass", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const d = deps({ scan: async () => { throw new Error("no ffmpeg"); } });
+    const out = await runAiPass(d);
+    expect(out.applied).toBe(true);
+    expect(out.screen.moments).toEqual([]);
+    warn.mockRestore();
+  });
+
+  test("the direction the AI was given is kept with the run, and the brief reaches the prompt input", async () => {
+    const seen: EditPassInput[] = [];
+    const h = new History(project());
+    h.apply((p) => ({ ...p, edits: { ...p.edits, ai: { ...(p.edits.ai ?? DEFAULT_AI_EDITS), direction: { style: "funny", energy: 4, depth: "deep", motion: "snap", gap: "tight", brief: "Zoom on every joke." } } } }));
+    const d = deps({ history: h, provider: { name: "spy", model: "m", editPass: async (input) => (seen.push(input), { mistakes: [], contextFillers: [], zooms: [], emphasis: [] }) } });
+    await runAiPass(d);
+    expect(seen[0]!.direction).toMatchObject({ style: "funny", brief: "Zoom on every joke.", motion: "snap" });
+    expect(h.current.edits.ai?.lastRun?.direction).toMatchObject({ style: "funny", brief: "Zoom on every joke." });
   });
 });
