@@ -4,6 +4,7 @@ import {
   cameraBorder,
   cameraEdits,
   DEFAULT_CAPTION_EDITS,
+  type AiDirection,
   type AiEdits,
   type CameraBorder,
   type AiKinds,
@@ -231,6 +232,37 @@ export const setAiKinds =
     const zooms = [...ownZooms, ...keepZooms(rebuilt.zooms, ownZooms, [])];
     if (sameJson(kinds, ai.kinds) && sameJson(cuts, p.edits.cuts) && sameJson(zooms, p.edits.zooms)) return p;
     return withEdits(p, { cuts, zooms, ai: { ...ai, kinds } });
+  };
+
+/** The Director's dials (style, energy, depth, transition, gap, pace, brief): the new direction,
+ * with the AI edits rebuilt by the caller from the kept answer (no AI call). One undo step. Saving
+ * only a new brief rebuilds nothing different, and still counts as one step. */
+export const setAiDirection =
+  (direction: AiDirection, paceUs: number | undefined, rebuilt: { cuts: Cut[]; zooms: Zoom[] }): Command =>
+  (p) => {
+    const ai = aiEdits(p);
+    const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
+    const ownZooms = p.edits.zooms.filter((z) => z.origin !== "ai");
+    const cuts = [...ownCuts, ...keepCuts(rebuilt.cuts, ownCuts, [])];
+    const zooms = [...ownZooms, ...keepZooms(rebuilt.zooms, ownZooms, [])];
+    const nextAi: AiEdits = { ...ai, direction, ...(paceUs !== undefined ? { paceUs } : {}) };
+    if (sameJson(nextAi, ai) && sameJson(cuts, p.edits.cuts) && sameJson(zooms, p.edits.zooms)) return p;
+    return withEdits(p, { cuts, zooms, ai: nextAi });
+  };
+
+/** "Bring back what I removed": forgets every rejected AI edit and shows the rebuilt AI edits. */
+export const restoreAiRejected =
+  (rebuilt: { cuts: Cut[]; zooms: Zoom[] }): Command =>
+  (p) => {
+    const ai = aiEdits(p);
+    if (ai.rejected.length === 0) return p;
+    const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
+    const ownZooms = p.edits.zooms.filter((z) => z.origin !== "ai");
+    return withEdits(p, {
+      cuts: [...ownCuts, ...keepCuts(rebuilt.cuts, ownCuts, [])],
+      zooms: [...ownZooms, ...keepZooms(rebuilt.zooms, ownZooms, [])],
+      ai: { ...ai, rejected: [] },
+    });
   };
 
 /** Time ranges of cuts and zooms added, changed or removed between two versions of a project.

@@ -5,6 +5,7 @@ pub mod args;
 pub mod clean;
 pub mod loudness;
 pub mod process;
+pub mod scan;
 pub mod tools;
 pub mod wav;
 

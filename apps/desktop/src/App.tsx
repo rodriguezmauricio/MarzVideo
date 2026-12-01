@@ -16,7 +16,7 @@ import { WarningBar } from "./components/WarningBar";
 import { keptSegments } from "@marz/timeline";
 import { refuseEmpty } from "./export/outputFrames";
 import { addCursorBlockAtPlayhead, addCutAtPlayhead, addLayoutAtPlayhead, addZoomAtPlayhead, deleteSelection, runAutoZoom } from "./state/actions";
-import { abortAiPass, answerModelAsk, loadTranscriptWords, startAiPass } from "./ai/aiActions";
+import { abortAiPass, answerModelAsk, loadScreenDigest, loadTranscriptWords, startAiPass } from "./ai/aiActions";
 import { statusText } from "./ai/runAiPass";
 import { setCaptionStartAt } from "./captions/captionActions";
 import { holdFrameHere } from "./vertical/verticalActions";
@@ -176,7 +176,7 @@ function Editor({ dir }: { dir: string }) {
       if (!live || useEditorStore.getState().status !== "ready") return;
       // A recording that was just stopped (or ?ai=1 in the browser): run the AI pass once.
       if (useAppStore.getState().takePendingAi()) void startAiPass();
-      else void loadTranscriptWords();
+      else void loadTranscriptWords().then(loadScreenDigest);
     });
     // Leaving the editor cancels a running export and AI pass (nothing is written).
     return () => {
@@ -226,6 +226,7 @@ function Editor({ dir }: { dir: string }) {
       else if (e.code === "KeyG") toggleLanesRef.current();
       else if (e.code === "KeyE" && e.shiftKey) void startAiPass();
       // Captions editor (DESIGN-SYSTEM.md Inspector, "Tabs" and "Transcript panel").
+      else if (e.code === "KeyD") s.setInspectorTab(s.inspectorTab === "director" ? "edit" : "director");
       else if (e.code === "KeyT" && s.words.length > 0) s.setInspectorTab(s.inspectorTab === "transcript" ? "edit" : "transcript");
       else if (e.code === "KeyK" && s.project && hasChecklist(s.project)) s.setInspectorTab(s.inspectorTab === "checklist" ? "edit" : "checklist");
       else if (e.code === "KeyS" && s.selection?.kind === "word") setCaptionStartAt(s.selection.id, true);

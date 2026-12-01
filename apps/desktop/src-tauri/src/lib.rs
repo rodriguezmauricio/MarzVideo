@@ -13,6 +13,7 @@ mod projects;
 mod provider;
 mod recorder;
 mod recording;
+mod screen;
 mod secret;
 mod settings;
 mod thumbs;
@@ -100,6 +101,7 @@ pub fn run() {
             transcribe::model_status,
             transcribe::download_model,
             audio::audio_clean_mic,
+            screen::screen_scan,
             archive::archive_settings,
             archive::pick_archive_dest,
             archive::use_suggested_dest,

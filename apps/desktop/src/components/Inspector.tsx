@@ -7,8 +7,9 @@ import { CursorBlock, CursorInspector } from "./CursorPanel";
 import { KeysBlock, KeysInspector } from "./KeysPanel";
 import { useEffect, useState } from "react";
 import { aiEdits, BORDER_COLOR_NAMES, cursorKind, cursorSections, keyItems, drawingStrokes, STROKE_COLORS, strokeWidths, type Stroke, type StrokeColor, cameraBorder, cameraEdits, cameraScenes, captionEdits, LAYOUT_KINDS, PIP_CORNERS, PIP_SIZES, type BorderColor, type Corner, type Cut, type PipShape, type Project, type Scene, type Word, type Zoom } from "@marz/format";
-import { setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
-import { setKind, setPace } from "../ai/aiActions";
+import { rectWithWidth, setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
+import { DEPTH_WIDTH } from "@marz/autoedit";
+import { DirectorPanel } from "../director/DirectorPanel";
 import { CaptionsBlock } from "../captions/CaptionsBlock";
 import { setCaptionStartAt, useCaptionFacts, wordCaptionState } from "../captions/captionActions";
 import { TranscriptPanel } from "../captions/TranscriptPanel";
@@ -61,8 +62,17 @@ const BADGE: Record<Zoom["origin"], { text: string; cls: string }> = {
   ai: { text: "AI", cls: "badge-ai" },
 };
 
-function ZoomInspector({ zoom, title, durationUs }: { zoom: Zoom; title: string; durationUs: number }) {
+const AMOUNTS = [
+  ["subtle", "Subtle"],
+  ["medium", "Medium"],
+  ["deep", "Deep"],
+] as const;
+
+function ZoomInspector({ zoom, title, durationUs, project }: { zoom: Zoom; title: string; durationUs: number; project: Project }) {
   const apply = useEditorStore((s) => s.apply);
+  const aspect = project.output.width / project.output.height;
+  // The amount row shows the depth this zoom is closest to; a hand-pulled rect shows none.
+  const amount = AMOUNTS.map(([id]) => id).find((id) => Math.abs(zoom.rect.w - DEPTH_WIDTH[id]) < 0.02);
   const patch = (p: Partial<Zoom>) => apply(updateZoom(zoom.id, p));
   const badge = BADGE[zoom.origin];
   return (
@@ -85,6 +95,7 @@ function ZoomInspector({ zoom, title, durationUs }: { zoom: Zoom; title: string;
           {(
             [
               ["easeInOutCubic", "Smooth"],
+              ["easeOutCubic", "Snap"],
               ["linear", "Linear"],
             ] as const
           ).map(([value, label]) => (
@@ -101,10 +112,21 @@ function ZoomInspector({ zoom, title, durationUs }: { zoom: Zoom; title: string;
           ))}
         </span>
       </div>
+      <div className="irow">
+        <span className="mut">Amount</span>
+        <span className="seg" role="radiogroup" aria-label="Amount">
+          {AMOUNTS.map(([id, label]) => (
+            <button key={id} type="button" role="radio" aria-checked={amount === id} className={amount === id ? "on" : ""} onClick={() => patch({ rect: rectWithWidth(zoom.rect, DEPTH_WIDTH[id], aspect, project.source) })}>
+              {label}
+            </button>
+          ))}
+        </span>
+      </div>
       <div className="irow irow-last">
         <span className="mut">Origin</span>
         <span>{badge.text}</span>
       </div>
+      {zoom.origin === "ai" && zoom.why && <p className="insp-note">AI zoomed here: {zoom.why}. Change anything and it becomes yours.</p>}
       <div className="btns">
         <button type="button" className="fb fb-line" onClick={deleteSelection}>
           <Icon name="trash" size={14} />
@@ -420,51 +442,21 @@ function DrawingInspector({ stroke, project }: { stroke: Stroke; project: Projec
   );
 }
 
-type KindKey = "silences" | "fillers" | "mistakes" | "zooms" | "captions";
-const KINDS: Array<[KindKey, string]> = [
-  ["silences", "Silences"],
-  ["fillers", "Ums"],
-  ["mistakes", "Mistakes"],
-  ["zooms", "AI zooms"],
-  ["captions", "Captions"],
-];
-
-/** AI edit block of the Project panel: pace slider, kind toggles, last run. */
+/** AI edit block of the Project panel: one row that opens the Director, and the last run. */
 function AiBlock({ project }: { project: Project }) {
   const ai = aiEdits(project);
   const run = ai.lastRun;
-  const [shown, setShown] = useState(ai.paceUs);
-  useEffect(() => setShown(ai.paceUs), [ai.paceUs]);
+  const setTab = useEditorStore((s) => s.setInspectorTab);
   const langs = run?.languages.length ? run.languages.join(", ") : "no speech";
   return (
     <div className="insp-ai">
       <div className="mut insp-sec">AI edit</div>
-      <div className="irow">
-        <span>Pace</span>
-        <span className="pace">
-          Tight
-          <input
-            key={ai.paceUs}
-            type="range"
-            min={80}
-            max={600}
-            step={10}
-            defaultValue={Math.round(ai.paceUs / 1000)}
-            aria-label="Pace"
-            onChange={(e) => setShown(Number(e.currentTarget.value) * 1000)}
-            // One drag (or one key press) is one undo step: apply on release.
-            onPointerUp={(e) => setPace(Number(e.currentTarget.value) * 1000)}
-            onKeyUp={(e) => setPace(Number(e.currentTarget.value) * 1000)}
-          />
-          Loose
-        </span>
-        <span className="pace-val">{(shown / 1e6).toFixed(shown % 100_000 === 0 ? 1 : 2)} s</span>
+      <div className="irow k34">
+        <span>Style, dials, your direction</span>
+        <button type="button" className="ce-link" onClick={() => setTab("director")}>
+          Open the Director
+        </button>
       </div>
-      {KINDS.map(([k, label]) => (
-        <div key={k} className="k34-wrap">
-          <Toggle label={label} on={ai.kinds[k]} onChange={(on) => setKind(k, on)} compact />
-        </div>
-      ))}
       <div className="insp-last">
         {run ? `Last run: ${langs}. ${run.provider === "claude-code" ? `Claude ${run.model}` : run.provider === "none" ? "No AI step" : run.model}.` : "Not run yet. Press Shift+E to edit with AI."}
       </div>
@@ -555,10 +547,10 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
   const tab = useEditorStore((s) => s.inspectorTab);
   const setTab = useEditorStore((s) => s.setInspectorTab);
   const checklist = hasChecklist(project);
-  const tabs = words.length > 0 || checklist;
+  const tabs = true;
 
   const edit = zoom ? (
-        <ZoomInspector zoom={zoom} title={zoomLabels(project.edits.zooms).get(zoom.id) ?? "Zoom"} durationUs={project.durationUs} />
+        <ZoomInspector zoom={zoom} title={zoomLabels(project.edits.zooms).get(zoom.id) ?? "Zoom"} durationUs={project.durationUs} project={project} />
       ) : cut ? (
         <CutInspector cut={cut} durationUs={project.durationUs} />
       ) : scene ? (
@@ -592,6 +584,7 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
 
   // A tab whose content is gone (no transcript, no checklist) shows Edit.
   const shown = (tab === "transcript" && words.length === 0) || (tab === "checklist" && !checklist) ? "edit" : tab;
+  const tabCount = 2 + (words.length > 0 ? 1 : 0) + (checklist ? 1 : 0);
   if (!tabs)
     return (
       <aside className="insp on-paper" aria-label="Inspector">
@@ -601,10 +594,11 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
   return (
     <aside className="insp insp-tabbed on-paper" aria-label="Inspector">
       {/* Edit and Transcript tabs (DESIGN-SYSTEM.md Inspector, "Tabs"). */}
-      <div className={`insp-tabs${words.length > 0 && checklist ? " three" : ""}`} role="tablist" aria-label="Inspector view">
+      <div className={`insp-tabs${tabCount === 3 ? " three" : tabCount === 4 ? " four" : ""}`} role="tablist" aria-label="Inspector view">
         {(
           [
-            ["edit", "Edit", "cursor", words.length > 0 ? "T" : "K", true],
+            ["edit", "Edit", "cursor", "D", true],
+            ["director", "Director", "ai", "D", true],
             ["transcript", "Transcript", "captions", "T", words.length > 0],
             ["checklist", "Checklist", "list", "K", checklist],
           ] as const
@@ -618,7 +612,7 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
             </button>
           ))}
       </div>
-      <div className="insp-body">{shown === "transcript" ? <TranscriptPanel /> : shown === "checklist" ? <ChecklistPanel /> : edit}</div>
+      <div className="insp-body">{shown === "director" ? <DirectorPanel project={project} /> : shown === "transcript" ? <TranscriptPanel /> : shown === "checklist" ? <ChecklistPanel /> : edit}</div>
     </aside>
   );
 }

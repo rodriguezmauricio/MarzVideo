@@ -198,6 +198,13 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   `privacy.rs`, `squeeze.rs`, `win/all_day.rs`, `win/foreground.rs`, `apps/desktop/src/recorder/allDay.ts`,
   `apps/desktop/src/settings/NeverRecordRows.tsx`. CLI: `marz-capture record <folder> --all-day [--part-secs N]`.
   Checked on Windows: CLI parts, auto pause, crash and recover, Whisper on Opus, the app (see the plan). Not checked: a full day.
+- **Done (2026-12-01, on branch `claude/project-thread-824tmw`, not merged, not run on Windows):** the Director, a smart and directable AI edit
+  (design `docs/superpowers/specs/2026-12-01-director-design.md`). Five edit styles (Clean tutorial, Punchy, Calm walkthrough, Funny, Product demo)
+  with dials (energy, zoom depth, transitions, cut silences, pace), a free-text direction box, punch-ins on jokes and claims, and a screen scan
+  (`crates/export/src/scan.rs`, numbers only, no pixels sent) so zooms follow what changes on screen, not only clicks. Director tab (D) lists every AI
+  decision with its reason: jump, Edit by hand, Remove. Zoom inspector got Amount and Snap. Checked: unit tests (autoedit, timeline, desktop), `cargo test`
+  with a real FFmpeg clip, Chromium screenshots at 1440 x 900 and 1280 x 720. Not checked: the Tauri command `screen_scan` (could not compile the Tauri
+  crate in the cloud), a real take with his voice, the thresholds on real screens.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and

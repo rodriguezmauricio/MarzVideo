@@ -37,6 +37,7 @@ const result: AiResult = {
   mistakes: [{ fromWordId: "w6", toWordId: "w6", why: "repeated take" }],
   contextFillers: ["w5"],
   zooms: [{ candidateId: "k1", fromWordId: "w6", toWordId: "w8" }],
+  emphasis: [],
 };
 const run = (p: Project, ai: AiResult | null = null) => buildAiEdits({ project: p, words, levels: null, candidates, ai });
 
@@ -94,7 +95,7 @@ describe("buildAiEdits", () => {
   });
 
   test("ai items with unknown ids are ignored", () => {
-    const bad: AiResult = { mistakes: [{ fromWordId: "x", toWordId: "w2", why: "" }], contextFillers: ["nope"], zooms: [{ candidateId: "k9", fromWordId: "w1", toWordId: "w2" }] };
+    const bad: AiResult = { mistakes: [{ fromWordId: "x", toWordId: "w2", why: "" }], contextFillers: ["nope"], zooms: [{ candidateId: "k9", fromWordId: "w1", toWordId: "w2" }], emphasis: [] };
     const { cuts, zooms } = run(project(), bad);
     expect(cuts.map((c) => c.reason)).toEqual(["silence", "filler"]);
     expect(zooms).toEqual([]);

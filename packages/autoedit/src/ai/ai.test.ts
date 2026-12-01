@@ -23,7 +23,7 @@ describe("buildPrompt", () => {
   test("prompt contains every word id and no file paths", () => {
     const p = buildPrompt(input);
     for (const w of sample) expect(p).toContain(`${w.id}|${Math.round(w.startUs / 1000)}|${w.text}`);
-    expect(p).toContain("k1 4.0s-6.0s");
+    expect(p).toContain("k1 click 4.0s-6.0s");
     expect(p).toContain("silence 0.1s-0.2s");
     expect(p).not.toMatch(/[A-Za-z]:\\|\.wav|\.mp4|\.marz/);
   });
@@ -32,6 +32,7 @@ describe("buildPrompt", () => {
 /** A tiny JSON Schema check for the subset RESULT_SCHEMA uses (object, array, string, required,
  * additionalProperties false). */
 function conforms(schema: any, v: unknown): boolean {
+  if (Array.isArray(schema.type)) return schema.type.some((t: string) => (t === "null" ? v === null : conforms({ ...schema, type: t }, v)));
   if (schema.type === "string") return typeof v === "string";
   if (schema.type === "array") return Array.isArray(v) && v.every((x) => conforms(schema.items, x));
   if (schema.type === "object") {
@@ -49,10 +50,12 @@ describe("RESULT_SCHEMA", () => {
     const fixture: AiResult = {
       mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "restarted sentence" }],
       contextFillers: ["w17"],
-      zooms: [{ candidateId: "k1", fromWordId: "w13", toWordId: "w17" }],
+      zooms: [{ candidateId: "k1", fromWordId: "w13", toWordId: "w17", why: "the menu" }],
+      emphasis: [{ fromWordId: "w3", toWordId: "w4", why: "punchline" }],
     };
     expect(conforms(RESULT_SCHEMA, fixture)).toBe(true);
     expect(conforms(RESULT_SCHEMA, { mistakes: [], contextFillers: [] })).toBe(false);
+    expect(conforms(RESULT_SCHEMA, { ...fixture, zooms: [{ candidateId: "c1", fromWordId: null, toWordId: null, why: "dialog opens" }] })).toBe(true);
     expect(conforms(RESULT_SCHEMA, { ...fixture, extra: 1 })).toBe(false);
   });
 });
@@ -67,7 +70,7 @@ describe("validateResult", () => {
       },
       input,
     );
-    expect(v).toEqual({ mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "restart" }], contextFillers: ["w17"], zooms: [] });
+    expect(v).toEqual({ emphasis: [], mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "restart" }], contextFillers: ["w17"], zooms: [] });
   });
 
   test("validator drops reversed and overlapping ranges", () => {
@@ -87,6 +90,7 @@ describe("validateResult", () => {
       input,
     );
     expect(v).toEqual({
+      emphasis: [],
       mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "a" }],
       contextFillers: [],
       zooms: [{ candidateId: "k1", fromWordId: "w13", toWordId: "w15" }],
@@ -104,7 +108,7 @@ describe("validateResult", () => {
   });
 
   test("missing lists read as empty", () => {
-    expect(validateResult({}, input)).toEqual({ mistakes: [], contextFillers: [], zooms: [] });
+    expect(validateResult({}, input)).toEqual({ emphasis: [], mistakes: [], contextFillers: [], zooms: [] });
   });
 });
 
@@ -125,8 +129,8 @@ describe("chunks", () => {
 
     // The same mistake found in both chunks (inside the overlap) is applied once.
     const shared = chunks[1]!.words[3]!;
-    const r1: AiResult = { mistakes: [{ fromWordId: shared.id, toWordId: shared.id, why: "a" }], contextFillers: ["w5"], zooms: [] };
-    const r2: AiResult = { mistakes: [{ fromWordId: shared.id, toWordId: chunks[1]!.words[4]!.id, why: "b" }], contextFillers: ["w5"], zooms: [] };
+    const r1: AiResult = { mistakes: [{ fromWordId: shared.id, toWordId: shared.id, why: "a" }], contextFillers: ["w5"], zooms: [], emphasis: [] };
+    const r2: AiResult = { mistakes: [{ fromWordId: shared.id, toWordId: chunks[1]!.words[4]!.id, why: "b" }], contextFillers: ["w5"], zooms: [], emphasis: [] };
     const merged = mergeResults([r1, r2], long);
     expect(merged.mistakes).toHaveLength(1);
     expect(merged.contextFillers).toEqual(["w5"]);

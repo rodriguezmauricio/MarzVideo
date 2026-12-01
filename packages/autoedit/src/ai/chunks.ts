@@ -14,6 +14,8 @@ export function chunkInput(input: EditPassInput, durationUs: number): EditPassIn
     const b = Math.min(durationUs, a + CHUNK_US);
     const inside = (s: number, e: number) => s < b && e > a;
     out.push({
+      ...input,
+      scenes: input.scenes?.filter((t) => t >= a && t < b),
       words: input.words.filter((w) => w.startUs >= a && w.startUs < b),
       sections: input.sections.filter((s) => inside(s.startUs, s.endUs)),
       ruleCuts: input.ruleCuts.filter((c) => inside(c.startUs, c.endUs)),

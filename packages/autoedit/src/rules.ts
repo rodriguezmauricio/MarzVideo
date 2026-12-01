@@ -5,7 +5,7 @@ import { maxLevel, meanLevel, quietRanges, type Levels } from "./levels";
 /** One cut the rules (or the AI) want, before it becomes a project `Cut`. For a silence the word
  * ids are the words on each side ("^" before the first word, "$" after the last); for a filler or
  * a mistake they are the first and last word cut. */
-export type CutSpan = { startUs: number; endUs: number; reason: CutReason; fromWordId: string; toWordId: string };
+export type CutSpan = { startUs: number; endUs: number; reason: CutReason; fromWordId: string; toWordId: string; why?: string };
 
 export type RuleOptions = { silenceGapUs: number; paceUs: number; durationUs: number };
 
