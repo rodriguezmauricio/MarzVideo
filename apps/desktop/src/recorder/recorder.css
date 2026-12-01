@@ -105,7 +105,7 @@ html.bar-page #root { height: 100%; display: flex; flex-direction: column; justi
 .rb-wrap.tipping { padding-top: 28px; }
 .rb-wrap.rec .rb-chip { margin-top: 4px; }
 /* The chip line: the never-captured chip, then the Log shortcuts switch (DESIGN-SYSTEM.md "Recorder: bar BEFORE recording"). */
-.rb-chips { display: flex; align-items: stretch; gap: 8px; }
+.rb-chips { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 8px; }
 .rb-keys { color: var(--paper); gap: 10px; cursor: pointer; }
 .rb-keys:disabled { cursor: default; }
 /* All day size line: the chip in paper text, no switch (DESIGN-SYSTEM.md "All day"). */
@@ -126,6 +126,17 @@ html.bar-page #root { height: 100%; display: flex; flex-direction: column; justi
 .rr-stop:disabled { cursor: default; }
 .rr-tip { position: absolute; z-index: 30; bottom: 52px; left: 0; padding: 7px 10px; background: var(--paper); color: var(--ink); font-weight: 500; white-space: nowrap; pointer-events: none; }
 .rr-stop .rr-tip, .rr-b.tip-end .rr-tip { left: auto; right: 0; }
+
+/* ---- Hide all dot: DESIGN-SYSTEM.md "Recorder: Hide all dot". The window is the dot (plus its
+   tooltip while hovered); the dot sits in the corner nearest the monitor's edges. ---- */
+.rd-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; white-space: nowrap; }
+.rd-wrap.right { align-items: flex-end; }
+.rd-wrap.placed { position: absolute; z-index: 20; }
+.rec-ov.recording .rd-wrap { pointer-events: auto; }
+.rd-dot { display: grid; place-items: center; width: 32px; height: 32px; background: var(--ink); border: 1px solid var(--paper); color: var(--paper); cursor: pointer; }
+.rd-dot > i { width: 12px; height: 12px; background: var(--rec); }
+.rd-dot.warn { color: var(--rec); }
+.rd-tip { padding: 7px 10px; background: var(--paper); color: var(--ink); font-weight: 500; pointer-events: none; }
 
 /* ---- draw mode while recording: DESIGN-SYSTEM.md "Recorder: draw mode" ---- */
 .dr-layer { position: absolute; inset: 0; z-index: 30; pointer-events: auto; }

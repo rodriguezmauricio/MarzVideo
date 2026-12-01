@@ -18,6 +18,7 @@ export function ChecklistOverlay() {
   const items = useRecLive((l) => l.rec.checklist);
   const note = useRecLive((l) => l.rec.checklistNote);
   const drawing = useRecLive((l) => l.rec.drawing);
+  const uiHidden = useRecLive((l) => l.rec.uiHidden);
   const checkKey = useHotkey("check");
   const liveRef = useRef<LiveChecklist | null>(null);
 
@@ -36,7 +37,8 @@ export function ChecklistOverlay() {
     };
   }, [api]);
 
-  if (items.length === 0 || drawing) return null;
+  // Hidden in draw mode and by Hide all; the matcher above keeps listening and ticking.
+  if (items.length === 0 || drawing || uiHidden) return null;
   const done = items.filter((i) => i.atUs !== null).length;
   return (
     <div className="ck-ov" aria-label="Checklist">

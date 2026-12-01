@@ -17,6 +17,9 @@ const BAR_HEIGHTS = [8, 11, 14, 17];
 const ALL_DAY_TIP =
   "Records the screen at 720p and your voice for hours, in 30 minute parts. Pauses by itself while a bank, password or chat window is in front (Settings, Never record). Files stay on this laptop.";
 
+const START_HIDDEN_TIP =
+  "Starts the recording with everything hidden. Only a small square stays in the corner: click it to bring everything back.";
+
 type Phase = "setup" | "starting";
 
 /** `placed`: drawn inside the fake overlay page at its design position (bar top at y 704). */
@@ -250,7 +253,8 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
           </button>
         </div>
       </div>
-      <div className="rb-chips">
+      {/* Never wider than the monitor: on a 1280 screen with All day on, the size line wraps under. */}
+      <div className="rb-chips" style={{ maxWidth: (api.fake ? window.innerWidth : api.monitor.width / window.devicePixelRatio) - 32 }}>
         <div className="rb-chip">
           <Icon name="eyeoff" size={13} />
           Both bars are never captured in the recording
@@ -284,6 +288,22 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
           <Icon name="clock" size={13} />
           All day
           <i className={`rtg${s.allDay ? " on" : ""}`}>
+            <i />
+          </i>
+        </button>
+        {/* Start hidden: the recording starts with Hide all on (only the dot shows). Screen only. */}
+        <button
+          type="button"
+          className="rb-chip rb-keys"
+          role="switch"
+          aria-checked={s.startHidden}
+          disabled={phase !== "setup"}
+          data-tip={START_HIDDEN_TIP}
+          onClick={() => s.update({ startHidden: !s.startHidden })}
+        >
+          <Icon name="eyeoff" size={13} />
+          Start hidden
+          <i className={`rtg${s.startHidden ? " on" : ""}`}>
             <i />
           </i>
         </button>

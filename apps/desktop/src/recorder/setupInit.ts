@@ -25,6 +25,8 @@ function fakeSetup(): Setup {
     logKeys: new URLSearchParams(window.location.search).has("keys"),
     // `?fake&allday` shows the All day switch on with its size line.
     allDay: new URLSearchParams(window.location.search).has("allday"),
+    // `?fake&starthidden` shows the Start hidden switch on.
+    startHidden: new URLSearchParams(window.location.search).has("starthidden"),
   };
 }
 

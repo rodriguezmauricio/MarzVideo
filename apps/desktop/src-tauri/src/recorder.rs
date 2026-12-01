@@ -117,6 +117,43 @@ struct BarPlace {
     width: u32,
     bar_top_px: i32,
     anchor: Option<(i32, i32)>,
+    /// The window shows the Hide all dot (`fit_dot`), not the bar: a drag moves `dot_centre`.
+    dot: bool,
+    /// Physical height of the window from the last fit.
+    height: u32,
+    /// The dot's own size and the side its tooltip grows away from, from the last `fit_dot`.
+    dot_size: u32,
+    side: DotSide,
+    /// The dragged dot's centre in physical screen pixels, once dragged.
+    dot_centre: Option<(i32, i32)>,
+}
+
+/// The corner of the dot window the dot sits in: the one nearest the monitor's edges, so its
+/// tooltip grows toward the screen's centre and the dot never moves under the pointer.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DotSide {
+    pub right: bool,
+    pub bottom: bool,
+}
+
+/// Where the dot window (`pw` x `ph`, the dot `d` square in its `side` corner) goes. `centre` is a
+/// dragged dot's centre; without one the dot sits `margin` (physical right, bottom) in from the
+/// monitor's bottom-right corner. Clamped to the monitor.
+pub fn dot_placement(mon: &RecMonitor, centre: Option<(i32, i32)>, pw: u32, ph: u32, d: u32, margin: (i32, i32)) -> (i32, i32, DotSide) {
+    let half = d as i32 / 2;
+    let (cx, cy) = centre.unwrap_or((mon.x + mon.width as i32 - margin.0 - half, mon.y + mon.height as i32 - margin.1 - half));
+    let side = DotSide { right: cx > mon.x + mon.width as i32 / 2, bottom: cy > mon.y + mon.height as i32 / 2 };
+    let x = if side.right { cx + half - pw as i32 } else { cx - half };
+    let y = if side.bottom { cy + half - ph as i32 } else { cy - half };
+    let max_x = mon.x + mon.width as i32 - pw as i32;
+    let max_y = mon.y + mon.height as i32 - ph as i32;
+    (x.clamp(mon.x, max_x.max(mon.x)), y.clamp(mon.y, max_y.max(mon.y)), side)
+}
+
+/// The dot's centre in a dot window at `(x, y)` sized `w` x `h` (the dot `d` in its `side` corner).
+pub fn dot_centre(x: i32, y: i32, w: u32, h: u32, d: u32, side: DotSide) -> (i32, i32) {
+    let half = d as i32 / 2;
+    (if side.right { x + w as i32 - half } else { x + half }, if side.bottom { y + h as i32 - half } else { y + half })
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -165,6 +202,7 @@ pub fn anchored_placement(mon: &RecMonitor, anchor: (i32, i32), pw: u32, ph: u32
     let max_y = mon.y + mon.height as i32 - ph as i32;
     (x.clamp(mon.x, max_x.max(mon.x)), y.clamp(mon.y, max_y.max(mon.y)))
 }
+
 
 /// Init script that hands the page its monitor (the page reads `window.__MARZ_MONITOR__`).
 fn init_script(mon: &RecMonitor) -> String {
@@ -375,11 +413,38 @@ pub fn fit_bar(window: WebviewWindow, state: State<'_, Recorder>, w: f64, h: f64
         }
         place.placed = Some((x, y));
         place.width = pw;
+        place.height = ph;
         place.bar_top_px = bar_top_px;
+        place.dot = false;
     }
     window.set_size(tauri::PhysicalSize::new(pw, ph)).map_err(err)?;
     window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(err)?;
     window.show().map_err(err)
+}
+
+/// Hide all: size the bar window to the dot (and its tooltip while hovered) and place it at the
+/// dot's place. All values are physical pixels from the page: the window size, the dot's size,
+/// and the default margins from the monitor's bottom-right corner. Returns the kept corner, so the page puts the
+/// tooltip on the side that has room.
+#[tauri::command]
+pub fn fit_dot(window: WebviewWindow, state: State<'_, Recorder>, w: f64, h: f64, dot: f64, right: f64, bottom: f64) -> Result<DotSide, String> {
+    let mon = monitor(&state)?;
+    let (pw, ph, d) = (w.ceil() as u32, h.ceil() as u32, dot.round() as u32);
+    let (x, y, side) = {
+        let mut place = state.bar.lock().map_err(err)?;
+        let (x, y, side) = dot_placement(&mon, place.dot_centre, pw, ph, d, (right.round() as i32, bottom.round() as i32));
+        place.placed = Some((x, y));
+        place.width = pw;
+        place.height = ph;
+        place.dot = true;
+        place.dot_size = d;
+        place.side = side;
+        (x, y, side)
+    };
+    window.set_size(tauri::PhysicalSize::new(pw, ph)).map_err(err)?;
+    window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(err)?;
+    window.show().map_err(err)?;
+    Ok(side)
 }
 
 /// Drag the bar window (the page calls this on a press on the bar's empty parts).
@@ -396,6 +461,10 @@ fn bar_moved(app: &AppHandle, x: i32, y: i32) {
         return;
     }
     place.placed = Some((x, y));
+    if place.dot {
+        place.dot_centre = Some(dot_centre(x, y, place.width, place.height, place.dot_size, place.side));
+        return;
+    }
     place.anchor = Some((x + place.width as i32 / 2, y + place.bar_top_px));
 }
 
@@ -663,6 +732,23 @@ mod tests {
         // dragged so the bar's centre is at 300 and its top at 850 (over the taskbar)
         assert_eq!(anchored_placement(&m, (300, 850), 800, 100, 24), (0, 800));
         assert_eq!(anchored_placement(&m, (720, 400), 800, 100, 24), (320, 376));
+    }
+
+    #[test]
+    fn the_dot_sits_bottom_right_and_a_dragged_one_keeps_its_centre() {
+        let m = RecMonitor { x: 0, width: 1440, height: 900, scale: 1.0, ..mon(1.0) };
+        // default: 16 from the right, 64 from the bottom, tooltip room grows up and left
+        let (x, y, side) = dot_placement(&m, None, 32, 32, 32, (16, 64));
+        assert_eq!((x, y, side), (1392, 804, DotSide { right: true, bottom: true }));
+        let (gx, gy, _) = dot_placement(&m, None, 200, 60, 32, (16, 64));
+        assert_eq!((gx + 200, gy + 60), (1424, 836)); // the dot's corner did not move
+        assert_eq!(dot_centre(gx, gy, 200, 60, 32, side), (1408, 820));
+        // dragged to the top-left: the tooltip grows down and right
+        let (x, y, side) = dot_placement(&m, Some((100, 50)), 200, 60, 32, (16, 64));
+        assert_eq!((x, y, side), (84, 34, DotSide { right: false, bottom: false }));
+        assert_eq!(dot_centre(x, y, 200, 60, 32, side), (100, 50));
+        // never off the monitor
+        assert_eq!(dot_placement(&m, Some((1439, 899)), 32, 32, 32, (16, 64)).0, 1408);
     }
 
     #[test]

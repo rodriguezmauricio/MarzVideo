@@ -65,6 +65,8 @@ pub enum Hotkey {
     Check,
     /// Ctrl+Shift+H: hide or show the cursor in the video (logged, the real cursor stays).
     HideCursor,
+    /// Ctrl+Shift+A: hide or show every recorder visual on screen (screen only, nothing logged).
+    HideAll,
 }
 
 impl Hotkey {
@@ -77,6 +79,7 @@ impl Hotkey {
         v.push(Hotkey::Draw);
         v.push(Hotkey::Check);
         v.push(Hotkey::HideCursor);
+        v.push(Hotkey::HideAll);
         v
     }
 
@@ -97,6 +100,7 @@ impl Hotkey {
             Hotkey::Draw => "draw".into(),
             Hotkey::Check => "check".into(),
             Hotkey::HideCursor => "hideCursor".into(),
+            Hotkey::HideAll => "hideAll".into(),
         }
     }
 
@@ -113,6 +117,7 @@ impl Hotkey {
             Hotkey::Draw => 18,
             Hotkey::Check => 19,
             Hotkey::HideCursor => 21,
+            Hotkey::HideAll => 22,
         }
     }
 
@@ -523,5 +528,6 @@ mod tests {
         }
         assert_eq!(Hotkey::Layout(5).label(), "Ctrl+Shift+5");
         assert_eq!(Hotkey::HideCursor.label(), "Ctrl+Shift+H");
+        assert_eq!(Hotkey::HideAll.label(), "Ctrl+Shift+A");
     }
 }

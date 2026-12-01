@@ -36,6 +36,8 @@ export type Setup = {
   /** "All day": 720p at 10 fps in 30 minute parts, voice as Opus, never-record pauses. Off by default.
    *  The camera, computer sound, key log and checklist are not recorded then. */
   allDay: boolean;
+  /** "Start hidden": the recording starts with Hide all on (only the dot shows). Off by default. */
+  startHidden: boolean;
 };
 
 export const MAX_PRESETS = 9;
@@ -59,6 +61,7 @@ export function defaultSetup(m: Monitor): Setup {
     checklist: "",
     logKeys: false,
     allDay: false,
+    startHidden: false,
   };
 }
 
@@ -105,6 +108,8 @@ export function loadSetup(storage: Storage, m: Monitor): Setup {
       logKeys: typeof o.logKeys === "boolean" ? o.logKeys : fallback.logKeys,
       // Missing in setups saved before the option existed: off.
       allDay: o.allDay === true,
+      // Missing in setups saved before the option existed: off.
+      startHidden: o.startHidden === true,
     };
   } catch {
     return fallback;
@@ -161,6 +166,7 @@ const pick = (s: Setup): Setup => ({
   checklist: s.checklist,
   logKeys: s.logKeys,
   allDay: s.allDay,
+  startHidden: s.startHidden,
 });
 
 export const useRecorder = create<State>((set, get) => ({
@@ -202,6 +208,8 @@ export type RecordOptions = {
   logKeys: boolean;
   /** "All day" (recording.rs `RecordOptionsDto.all_day`). */
   allDay: boolean;
+  /** Start with Hide all on (recording.rs `RecordOptionsDto.hide_all`). Screen only. */
+  hideAll: boolean;
 };
 
 /** The session preset id for a setup preset ("1" -> "p1"); Ctrl+n zooms into "pn". */
@@ -226,5 +234,6 @@ export function recordOptions(s: Setup, m: Monitor): RecordOptions {
     checklist: s.allDay ? [] : splitTopics(s.checklist),
     logKeys: s.logKeys && !s.allDay,
     allDay: s.allDay,
+    hideAll: s.startHidden,
   };
 }
