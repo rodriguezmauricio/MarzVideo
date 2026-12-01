@@ -198,7 +198,7 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   `privacy.rs`, `squeeze.rs`, `win/all_day.rs`, `win/foreground.rs`, `apps/desktop/src/recorder/allDay.ts`,
   `apps/desktop/src/settings/NeverRecordRows.tsx`. CLI: `marz-capture record <folder> --all-day [--part-secs N]`.
   Checked on Windows: CLI parts, auto pause, crash and recover, Whisper on Opus, the app (see the plan). Not checked: a full day.
-- **Built (not merged) 2026-11-30, branch `claude/hide-all-4af693`:** Hide all while recording (design
+- **Done (merged 2026-12-01, not checked by hand yet):** Hide all while recording (design
   `docs/superpowers/specs/2026-11-30-hide-all-design.md`, plan `docs/superpowers/plans/2026-11-30-hide-all.md`).
   "Hide all" on the recording bar or Ctrl+Shift+A (rebindable, `hideAll`, Windows hotkey id 22, 22 actions) hides the rec border,
   dimming, chip, live preset and checklist panel (it keeps ticking); the bar window shrinks to a 32px square "dot" in the
@@ -210,7 +210,7 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   clicks at the old bar spot reach the app below, hotkey both ways, dot click, drag, tooltip, draw and pause while hidden,
   Start hidden opens on the dot and stays on for the next recording, takes open. Not checked: his own hands and eyes, a
   second monitor. Another app's always-on-top bar (FenceCraft) can cover the dot's corner.
-- **Built (not merged, branch `claude/record-more-de8f1a`):** Record more (design
+- **Done (merged 2026-12-01, not checked by hand yet):** Record more (design
   `docs/superpowers/specs/2026-11-30-record-more-design.md`, plan `docs/superpowers/plans/2026-11-30-record-more.md`).
   Editor strip button "Record more" (R): saves, opens the recorder with the last setup, records into `parts/N.marz`
   inside the project (same capture size as part 1, never All day), and on Stop the editor reopens on the same project with
