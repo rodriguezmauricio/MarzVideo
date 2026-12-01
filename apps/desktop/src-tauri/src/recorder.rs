@@ -210,11 +210,15 @@ fn init_script(mon: &RecMonitor) -> String {
 }
 
 /// Open the overlay and the bar on the monitor the main window is on; hide the main window.
+/// Open the recorder. `append_to` (Record more, from the editor): the project folder the recording is
+/// added to as a new part; missing (Home) makes a new project.
 #[tauri::command]
-pub async fn open_recorder(app: AppHandle, state: State<'_, Recorder>) -> Result<(), String> {
+pub async fn open_recorder(app: AppHandle, state: State<'_, Recorder>, allowed: State<'_, crate::projects::Allowed>, append_to: Option<String>) -> Result<(), String> {
     if app.get_webview_window(OVERLAY).is_some() {
         return Ok(());
     }
+    let append = append_to.map(|d| crate::projects::checked(&allowed, &d)).transpose()?;
+    crate::recording::set_append(&app, append);
     let main = app.get_webview_window("main").ok_or("The main window is missing.")?;
     let tmon = match main.current_monitor().map_err(err)? {
         Some(m) => m,

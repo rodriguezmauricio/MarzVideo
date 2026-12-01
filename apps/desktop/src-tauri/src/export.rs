@@ -138,6 +138,10 @@ pub fn check_picked(path: PathBuf, allowed: &HashSet<PathBuf>) -> Picked {
 }
 
 /// A plain file name inside the project folder (no folders, no `..`).
+/// The joined mic and computer sound of a project with parts (Record more), made by the app.
+pub const JOINED_MIC: &str = "cache/joined/mic.wav";
+pub const JOINED_SYSTEM: &str = "cache/joined/system.wav";
+
 fn is_plain_file_name(name: &str) -> bool {
     let mut parts = Path::new(name).components();
     matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) && !name.contains(['/', '\\', ':'])
@@ -158,11 +162,13 @@ pub fn validate_job(job: &ExportJob, allowed_dirs: &HashSet<PathBuf>, picked: &H
     }
     if let Some(mic) = &job.mic
         && !is_plain_file_name(&mic.file)
+        && mic.file != JOINED_MIC
     {
         return bad("mic file is not a file in the project folder");
     }
     if let Some(sys) = &job.system
         && !is_plain_file_name(&sys.file)
+        && sys.file != JOINED_SYSTEM
     {
         return bad("computer sound file is not a file in the project folder");
     }
@@ -626,6 +632,12 @@ mod tests {
         let mut j = job(&dir, &out);
         j.mic = Some(MicJob { file: "mic.wav".into(), offset_us: 12_400, volume: 1.0, muted: false, ..Default::default() });
         assert_eq!(validate_job(&j, &dirs, &picked), Ok(()));
+        // A project with parts: the joined copies, and nothing else under cache/.
+        j.mic = Some(MicJob { file: JOINED_MIC.into(), ..Default::default() });
+        j.system = Some(MicJob { file: JOINED_SYSTEM.into(), ..Default::default() });
+        assert_eq!(validate_job(&j, &dirs, &picked), Ok(()));
+        j.mic = Some(MicJob { file: "cache/joined/../../x.wav".into(), ..Default::default() });
+        assert!(validate_job(&j, &dirs, &picked).is_err());
         let mut j = job(&dir, &out);
         j.width = 321;
         assert!(validate_job(&j, &dirs, &picked).is_err());

@@ -12,6 +12,8 @@ type AppState = {
   dir: string | null;
   /** Run the AI pass once when the editor opens (a recording that was just stopped, or `?ai=1`). */
   pendingAi: boolean;
+  /** Bumped by every open, so opening the same folder again (after Record more) reloads it. */
+  openSeq: number;
   openProject: (dir: string, opts?: { ai?: boolean }) => void;
   takePendingAi: () => boolean;
   goHome: () => Promise<void>;
@@ -34,7 +36,8 @@ function initial(): Pick<AppState, "screen" | "dir"> {
 export const useAppStore = create<AppState>((set, get) => ({
   ...initial(),
   pendingAi: new URLSearchParams(location.search).get("ai") === "1",
-  openProject: (dir, opts) => set({ screen: "editor", dir, pendingAi: !!opts?.ai }),
+  openSeq: 0,
+  openProject: (dir, opts) => set({ screen: "editor", dir, pendingAi: !!opts?.ai, openSeq: get().openSeq + 1 }),
   takePendingAi: (): boolean => {
     const was = get().pendingAi;
     if (was) set({ pendingAi: false });

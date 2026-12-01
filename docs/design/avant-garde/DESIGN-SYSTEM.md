@@ -109,7 +109,7 @@ Never go below 10px. Hotkeys use the same mono, in faint.
 ## 6. Components
 
 ### Top strip (44px, every app screen)
-Left: back link "Projects" (underlined, arrow icon), "/", project title (mono 500), save status. Right: "1920 x 1080 / 60 fps" in faint, the Vertical preview button (see "Vertical preview"), Export MP4 button (accent fill, ink text, 30px high, label then download icon). Border-bottom 1px line.
+Left: back link "Projects" (underlined, arrow icon), "/", project title (mono 500), save status. Right: "1920 x 1080 / 60 fps" in faint, the Record more button (see "Record more"), the Vertical preview button (see "Vertical preview"), Export MP4 button (accent fill, ink text, 30px high, label then download icon). Border-bottom 1px line.
 
 ### Save status (three states, left of the strip)
 - All changes saved: 8px accent square + faint text.
@@ -158,6 +158,11 @@ Camera (recordings with a camera): drawn on the picture by the layout in force (
 - On, the preview area (same box as the 16:9 preview) shows two frames side by side, tops aligned, 12px apart: the vertical picture (9:16, as tall as the 16:9 preview may be, 1px paper border) exactly as the vertical export draws it, and the Aim view: the whole screen recording (its own aspect, 1px paper border, the rest of the width), with the 9:16 window drawn as the zoom area's rectangle (2px dashed accent, the 999px `dim` shadow, no handles, cursor `ew-resize`) and a tag "Aim" top-left (paper fill, ink text, micro 10px mono 500, padding 3 x 7). Dragging the window sideways aims the selected Frame block, or adds a 2 s Frame block at the playhead when none is selected (one undo step on release). With Framing Fit the window is hidden.
 - Caption below in faint: "Vertical picture. Drag the frame to hold it here" (nothing or something else selected), "Drag the frame to aim this block" (Frame block selected).
 - The vertical picture (1080 x 1920, design `docs/superpowers/specs/2026-11-19-smart-vertical-design.md`): the screen as a 9:16 window that follows the action (cursor rests, clicks, zooms); with the camera shown in the corner bubble or side column the camera takes a 1080 x 608 slot at the bottom (top for a top corner, or as set in the Vertical block) and the screen the rest; Camera layout: camera fullscreen, centre cropped; Screen layout: screen only. Layout switches as in 16:9 (0.4 s, eased; a camera grows from the centre of its box). The camera slot has the Camera block's border, no mask. Captions stay in the safe area: 6% from the sides, 13% from the top, 20% from the bottom, and 2% away from the camera slot.
+
+### Record more (every project, added 2026-11-30)
+- Strip button left of Vertical preview, same shape as it (30px high, 12px side padding, 1px paper border, paper text, mono 500): `dot` icon 14px + "Record more" + "R" in faint. Tooltip "Record more / R". R does the same. It saves, opens the recorder with the last setup, and the stop adds the recording to this project as a new part; the editor opens again with the playhead at the start of that part. In a plain browser it shows "Recording needs the app." on the Warning bar.
+- While the parts are joined the loading line reads "Adding the new part...".
+- Part marker on the timeline: a 1px `faint` rule from the ruler down every lane where a part starts (part 2 on), with "PART 2" (10px mono, uppercase, paper) on the ruler 4px right of it. Not interactive.
 
 ### Zoom area (on the preview, when a zoom is selected)
 2px dashed accent rectangle, locked 16:9, with `box-shadow: 0 0 0 999px var(--dim)` to dim the outside, and four 12px square handles at the corners (paper fill, 2px ink border). A click ring (34px circle, 2px accent) sits under the cursor at the click point.

@@ -210,6 +210,26 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   clicks at the old bar spot reach the app below, hotkey both ways, dot click, drag, tooltip, draw and pause while hidden,
   Start hidden opens on the dot and stays on for the next recording, takes open. Not checked: his own hands and eyes, a
   second monitor. Another app's always-on-top bar (FenceCraft) can cover the dot's corner.
+- **Built (not merged, branch `claude/record-more-de8f1a`):** Record more (design
+  `docs/superpowers/specs/2026-11-30-record-more-design.md`, plan `docs/superpowers/plans/2026-11-30-record-more.md`).
+  Editor strip button "Record more" (R): saves, opens the recorder with the last setup, records into `parts/N.marz`
+  inside the project (same capture size as part 1, never All day), and on Stop the editor reopens on the same project with
+  the playhead at the new part. On open the app adopts new parts (recovering a killed one) and joins them into
+  `cache/joined/` (screen by stream copy, camera pieces, mic and computer sound cut to the exact stretch), so preview,
+  export, noise removal and loudness read one video. Events, transcripts (per part, ids `pN-`) and live imports per part;
+  a part without camera gets a screen-only layout; the AI pass edits only the new part. Part markers on the timeline.
+  Optional `parts` in project.json (M1 design, format section). Archive "Remove raw files" is refused for parts.
+  Code: `crates/capture/src/parts.rs` (+ `marz-parts join`), `packages/format/src/parts.ts`, `packages/timeline/src/parts.ts`,
+  `apps/desktop/src/state/recordMore.ts`, `src-tauri` projects, recording, transcribe. Sample: `pnpm sample:parts`.
+  Checked: browser on the two-part sample at 1440 x 900 and 1280 x 720 (960 frames exported = 32 s), flash and beep
+  sample across a join (5 of 5 at 0 ms), a test copy of the app on Windows: record, Record more, Record more killed
+  mid-part and recovered on open, 3 parts joined by stream copy (484 + 407 + 384 = 1275 frames), YouTube export
+  21.27 s video and 21.26 s audio, frames across both joins, vertical export 21.27 s at 30 fps (no camera slot in the part
+  without camera), playback across a join with the sound within 30 ms. Not checked: his real use with speech (merged
+  transcript and the new-part AI pass ran only in tests and the sample), a long take (disk and join time), R pressed for
+  real, the size-mismatch sentence on the bar, HEVC, a project whose part 1 has no camera, an "All day" take as part 1.
+- **Export fix (same branch, affects every export):** FFmpeg 8.1 needs `-r` on the piped video input; without it every
+  export's video ran 1 us per frame after the first 0.83 s (seen on a one-part project too). `crates/export/src/args.rs`.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and

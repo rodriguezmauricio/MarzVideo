@@ -256,6 +256,9 @@ input { font: inherit; color: inherit; letter-spacing: inherit; text-transform: 
 .cutcap { position: absolute; top: 0; height: var(--ruler-h); z-index: 4; background: var(--rec); color: var(--rec-ink); font-weight: 500; display: flex; align-items: center; justify-content: center; cursor: grab; overflow: hidden; }
 .cutcap span { pointer-events: none; }
 
+/* Record more: where a part starts (DESIGN-SYSTEM.md Timeline, "Part marker"). */
+.part-mark { position: absolute; top: 0; bottom: 0; width: 1px; z-index: 4; background: var(--faint); pointer-events: none; }
+.part-mark span { position: absolute; left: 4px; top: 15px; font-size: 10px; color: var(--paper); text-transform: uppercase; white-space: nowrap; }
 .ph { position: absolute; top: 0; bottom: 0; width: 2px; z-index: 5; background: var(--paper); pointer-events: none; }
 .ph i { position: absolute; left: -6px; top: 0; width: 14px; height: 11px; background: var(--paper); clip-path: polygon(0 0, 100% 0, 50% 100%); }
 

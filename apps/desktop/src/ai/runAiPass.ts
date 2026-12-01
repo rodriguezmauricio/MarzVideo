@@ -64,6 +64,9 @@ export type AiPassDeps = {
   onStatus: (s: AiStatus) => void;
   signal: AbortSignal;
   now?: () => Date;
+  /** Record more: only the part from here on is edited (rules and the AI provider); AI edits before it
+   *  stay as they are and the kept AI answer keeps their part. */
+  fromUs?: number | null;
 };
 
 function providerSentence(e: unknown): string {
@@ -127,15 +130,18 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
   }
 
   const candidates = zoomCandidates(events, project);
+  const fromUs = deps.fromUs && deps.fromUs > 0 ? deps.fromUs : null;
+  const inScope = (x: { startUs: number }) => fromUs === null || x.startUs >= fromUs;
+  const scopeWords = words.filter(inScope);
   let ai: AiResult | null = null;
   let aiFailed = false;
-  if (provider && words.length > 0) {
+  if (provider && scopeWords.length > 0) {
     onStatus({ step: "editing" });
     const input = {
-      words,
-      sections: transcript?.sections ?? [],
-      ruleCuts: ruleCuts(words, levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }),
-      candidates,
+      words: scopeWords,
+      sections: (transcript?.sections ?? []).filter((s) => fromUs === null || s.endUs > fromUs),
+      ruleCuts: ruleCuts(words, levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }).filter(inScope),
+      candidates: candidates.filter(inScope),
     };
     try {
       const results: AiResult[] = [];
@@ -163,9 +169,28 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
     const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates }) : null;
     ai = v && !("refused" in v) ? v : null;
   }
+  // Record more: the kept AI answer of the earlier parts joins the new part's answer.
+  if (fromUs !== null && !aiFailed) {
+    const last = aiEdits(current).lastResult;
+    const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates }) : null;
+    const before = v && !("refused" in v) ? v : null;
+    if (before) ai = ai ? mergeResults([before, ai], words) : before;
+  }
   const next = buildAiEdits({ project: current, words, levels, candidates, ai, fallbackSpans });
   // No AI answer (it failed, or there were no words to send): zooms stay as they were.
   if (!ai) next.zooms = current.edits.zooms.filter((z) => z.origin === "ai" || z.origin === "auto");
+  // Record more: what the AI pass made before the new part stays exactly as it was.
+  if (fromUs !== null) {
+    const earlier = (x: { startUs: number }) => x.startUs < fromUs;
+    // Cuts meet at the join: earlier ones end there at the latest, new ones start there at the earliest.
+    const kept = current.edits.cuts.filter((c) => c.origin === "ai" && earlier(c)).map((c) => (c.endUs > fromUs ? { ...c, endUs: fromUs } : c));
+    const ids = new Set(kept.map((c) => c.id));
+    const added = next.cuts
+      .filter((c) => c.endUs > fromUs && !ids.has(c.id))
+      .map((c) => (c.startUs < fromUs ? { ...c, startUs: fromUs } : c));
+    next.cuts = [...kept, ...added];
+    next.zooms = [...current.edits.zooms.filter((z) => (z.origin === "ai" || z.origin === "auto") && earlier(z)), ...next.zooms.filter((z) => !earlier(z))];
+  }
 
   // Languages of sections with real speech (a near silent section with one "Mm-hmm." is not a language).
   const languages = [

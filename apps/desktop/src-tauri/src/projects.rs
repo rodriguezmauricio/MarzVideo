@@ -135,7 +135,43 @@ pub fn scan(root: &Path, ffprobe: Option<&Path>) -> io::Result<Vec<ProjectRow>> 
 
 /// The path of a file the editor may read inside `dir`, or an error for anything else.
 pub fn readable_path(dir: &Path, path: &str) -> Result<PathBuf, String> {
-    if READABLE.contains(&path) { Ok(dir.join(path)) } else { Err(format!("{path} cannot be read here")) }
+    if READABLE.contains(&path) || part_file(path) { Ok(dir.join(path)) } else { Err(format!("{path} cannot be read here")) }
+}
+
+/// A part's events or transcript (Record more): `parts/<N>.marz/events.jsonl` or `.../transcript.json`.
+fn part_file(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("parts/") else { return false };
+    let Some((folder, file)) = rest.split_once('/') else { return false };
+    let n = folder.strip_suffix(".marz").unwrap_or("");
+    !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0') && ["events.jsonl", "transcript.json"].contains(&file)
+}
+
+/// The project has `parts` in its `project.json` (Record more).
+pub fn has_parts(dir: &Path) -> bool {
+    read_json(&dir.join(PROJECT_JSON)).is_some_and(|d| d["parts"].as_array().is_some_and(|a| a.len() >= 2))
+}
+
+/// What `prepare_parts` did, for the editor.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedParts {
+    /// Where the part added now starts (the playhead goes there), or None.
+    pub new_part_us: Option<i64>,
+    pub has_parts: bool,
+}
+
+/// Before the editor reads a project: adopt the parts recorded with Record more (a killed one is
+/// recovered first) and make the joined copies the editor plays. Nothing to do for one part.
+#[tauri::command(async)]
+pub fn prepare_parts(allowed: State<'_, Allowed>, dir: String) -> Result<PreparedParts, String> {
+    let dir = checked(&allowed, &dir)?;
+    if marz_capture::parts::part_numbers(&dir).is_empty() && !has_parts(&dir) {
+        return Ok(PreparedParts { new_part_us: None, has_parts: false });
+    }
+    let ffmpeg = marz_capture::ffmpeg::find_ffmpeg().map_err(err)?;
+    let ffprobe = marz_capture::ffmpeg::find_ffprobe().map_err(err)?;
+    let p = marz_capture::parts::prepare(&dir, &ffmpeg, &ffprobe)?;
+    Ok(PreparedParts { new_part_us: p.new_part_us, has_parts: p.has_parts })
 }
 
 /// One save at a time: every save goes through the same `project.json.tmp`, so two saves at once
@@ -369,6 +405,11 @@ mod tests {
         let dir = Path::new("C:/x.marz");
         assert!(readable_path(dir, "project.json").is_ok());
         assert!(readable_path(dir, "events.jsonl").is_ok());
+        assert!(readable_path(dir, "parts/2.marz/events.jsonl").is_ok());
+        assert!(readable_path(dir, "parts/12.marz/transcript.json").is_ok());
+        for bad in ["parts/2.marz/project.json", "parts/../events.jsonl", "parts/02.marz/events.jsonl", "parts/2/events.jsonl", "parts/2.marz/../../x/events.jsonl", "parts/2.marz/sub/events.jsonl"] {
+            assert!(readable_path(dir, bad).is_err(), "{bad}");
+        }
         assert!(readable_path(dir, "archive.json").is_ok());
         for bad in ["screen.mp4", "../secret.txt", "..\\project.json", "sub/project.json", "C:/Windows/win.ini", ""] {
             assert!(readable_path(dir, bad).is_err(), "{bad} must be rejected");

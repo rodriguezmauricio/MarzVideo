@@ -85,7 +85,18 @@ MyRecording.marz/
                    written only by the app, never by the editor's autosave. See 2026-11-19-archive-proxies-design.md
   transcript.json  optional (M2, 2026-11-19): words from mic.wav, written only by the transcription step
   cache/           optional (2026-11-19): derived files, e.g. mic.clean.wav (noise removed); safe to delete
+  parts/N.marz/    optional (2026-11-30, Record more): part N (2, 3, ...) of the video, a normal take folder
+                   (its own raw tracks, events.jsonl, project.json, transcript.json); part 1 stays at the root
 ```
+
+**Parts (added 2026-11-30, Record more, Mauricio's yes; design `2026-11-30-record-more-design.md`):** optional,
+`version` stays 1. A project with more than one part has `parts`: one entry per part in time order,
+`{ "dir": "" | "parts/N.marz", "startUs", "durationUs", "source", "tracks", "liveImported"? }`. `tracks` are the part's
+own tracks (files relative to `dir`); `startUs` is where the part's time 0 lands on the project's time, so its events,
+transcript words (ids prefixed `pN-` from part 2 on) and live zooms are shifted by it. With `parts`, the top-level
+`durationUs` is the total and the top-level `tracks` name the joined copies in `cache/joined/` (screen, camera, mic,
+computer sound; mic, computer sound and camera at `offsetUs` 0), made by the app from the parts and safe to delete.
+Raw files of every part are never touched. Projects without `parts` are one part, as before.
 
 **Time:** every timestamp is an integer number of **microseconds since recording start** (`tUs`),
 taken from one monotonic clock (QueryPerformanceCounter). Each track records its own `offsetUs`

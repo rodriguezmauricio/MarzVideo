@@ -13,6 +13,7 @@
 - [2026-11-19] [claude] Preview drags (zoom area, strokes, camera bubble) must `preventDefault()` on pointerdown: after an earlier drag left a text selection, the next press started a native drag, the browser fired `pointercancel` after one move and the drag stopped short. Only visible in a second drag in a row, so test two drags.
 
 ## Deferred from the M1 editor review (minor; status per line)
+- Record more (2026-11-30): archive "Remove raw files" is refused for a project with parts (parts' raw files and the joined copies are not handled yet); an "All day" take as part 1 is not checked; the joined copies cost about one extra copy of the screen and camera on disk; Home shows the old length until a part recovered after a crash is opened.
 
 - Fixed 2026-11-19: mic offset above 40 ms played the first stretch twice. A track whose offset is still ahead now waits at 0 and starts on time (`audioStep` in `playback/clock.ts`). Checked in Edge with a 0.5 s offset.
 - Fixed 2026-11-19: leaving an unchanged inspector time cell commits nothing (`editedTimeUs`), so no rounding and no undo step. `updateZoom` with identical values was already a no-op (`mapById`).
@@ -138,3 +139,6 @@
 - [2026-11-30] [claude] A Tauri window sized from its own content must not stretch that content to the window (`align-items: stretch` on the root): it measures the window back and never shrinks. The Hide all dot window stayed bar-wide until the root went back to shrink-to-fit.
 - [2026-11-30] [claude] A layout effect that "steps up" on measure runs twice under React StrictMode. Step from the level that was on screen when measured (a ref), not from the state updater, or it jumps two steps at once.
 - [2026-11-30] [claude] Another app's always-on-top window (FenceCraft's bottom bar) can sit over the recorder's bar or dot. Probe with WindowFromPoint before a simulated click or drag, so the test never clicks into his other apps.
+- [2026-11-30] [claude] FFmpeg's concat demuxer resolves each `file` line against the list file's own folder, so a relative project path joins the folder twice and the join fails: make the root absolute before writing a concat list (`parts::prepare`).
+- [2026-11-30] [claude] Length of a constant frame rate file from ffprobe packet times: count frames ((last - first) x fps, rounded, plus one) instead of adding seconds; the printed times are rounded to 6 digits and the sum drifts by 1 us, which then shifts every later part.
+- [2026-11-30] [claude] Record more joins parts into `cache/joined/` copies instead of switching files per time: every reader of `tracks` (preview, export, mic levels, noise removal, loudness, Home) keeps working unchanged. Cost: about one extra copy of the screen and camera on disk.

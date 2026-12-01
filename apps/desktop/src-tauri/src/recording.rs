@@ -119,6 +119,18 @@ pub fn plan(dto: RecordOptionsDto) -> Result<Plan, String> {
     Ok(if plan.all_day { Plan { system_audio: false, camera_id: None, log_keys: false, checklist: Vec::new(), ..plan } } else { plan })
 }
 
+/// Record more: the size part 1 was recorded at (`parts[0].source`, else `source`), from `project.json`.
+pub fn first_part_size(project_json: &str) -> Option<(u32, u32)> {
+    let v: serde_json::Value = serde_json::from_str(project_json).ok()?;
+    let src = v["parts"].as_array().and_then(|a| a.first()).map_or(&v["source"], |p| &p["source"]);
+    Some((src["width"].as_f64()? as u32, src["height"].as_f64()? as u32))
+}
+
+/// The sentence when a new part would not have part 1's size (events and drawings are in screen pixels).
+pub fn size_mismatch(first: (u32, u32), now: (u32, u32)) -> Option<String> {
+    (first != now).then(|| format!("Record more needs the same capture size as the first part ({} x {}). Pick that area and record again.", first.0, first.1))
+}
+
 /// `<stamp> Recording`, then `<stamp> Recording 2`, `3`, ... while `taken` says the name is used.
 /// `stamp` is the local time as `YYYY-MM-DD HH.mm`.
 pub fn recording_name(stamp: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -373,7 +385,7 @@ impl<T> Slot<T> {
     }
 }
 
-pub use imp::{arm_setup_keys, set_open, shutdown, Recording};
+pub use imp::{arm_setup_keys, set_append, set_open, shutdown, Recording};
 
 /// Start recording with the bar's setup. Returns once the engine reports Recording.
 #[tauri::command(async)]
@@ -566,6 +578,8 @@ mod imp {
         checklist_note: Option<String>,
         /// Hide all (starts at the setup's Start hidden switch).
         ui_hidden: bool,
+        /// Record more: the project this part is added to (the stop lands there).
+        append: Option<std::path::PathBuf>,
     }
 
     /// Lock order: `slot` alone, or `keys` alone; never both. Nothing that emits or touches a
@@ -582,6 +596,13 @@ mod imp {
         attempts: AtomicU64,
         /// Bumped on every start and stop, so an old 250 ms ticker ends.
         generation: AtomicU64,
+        /// Record more: the next recording is added to this project as a new part (set on every open).
+        append: Mutex<Option<std::path::PathBuf>>,
+    }
+
+    /// Record more: where the next recording goes (None: a new project). Set each time the recorder opens.
+    pub fn set_append(app: &AppHandle, dir: Option<std::path::PathBuf>) {
+        *lock(&state(app).append) = dir;
     }
 
     fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -745,7 +766,8 @@ mod imp {
         let topics = plan.checklist.clone();
         let cursor_hidden = plan.cursor_hidden;
         let ui_hidden = plan.hide_all;
-        let (session, presets, mic) = match open_session(app, attempt, plan) {
+        let append = lock(&st.append).clone();
+        let (session, presets, mic) = match open_session(app, attempt, plan, append.as_deref()) {
             Ok(s) => s,
             Err(e) => {
                 lock(&st.slot).start_failed();
@@ -769,7 +791,7 @@ mod imp {
             _ => None,
         };
         let checklist = crate::checklist::items_of(&topics);
-        let early = lock(&st.slot).attach(attempt, Live { session, presets, active: None, mic, layout: LAYOUTS[0], drawing: false, cursor_hidden, checklist, checklist_note, ui_hidden });
+        let early = lock(&st.slot).attach(attempt, Live { session, presets, active: None, mic, layout: LAYOUTS[0], drawing: false, cursor_hidden, checklist, checklist_note, ui_hidden, append });
         if let Some((live, msg)) = early {
             // The engine failed between its start and here: handle it as any failure.
             after_failure(app, live, msg);
@@ -855,11 +877,35 @@ mod imp {
     }
 
     /// Build the options and start the engine: the session, its preset ids and the mic flag.
-    fn open_session(app: &AppHandle, attempt: u64, plan: Plan) -> Result<(Rec, Vec<String>, bool), String> {
+    fn open_session(app: &AppHandle, attempt: u64, plan: Plan, append: Option<&std::path::Path>) -> Result<(Rec, Vec<String>, bool), String> {
         let mon = crate::recorder::current_monitor(app)?;
+        // Record more: a normal take inside the project, `parts/N.marz`, at part 1's size, never "All day".
+        let plan = if append.is_some() { Plan { all_day: false, ..plan } } else { plan };
+        if let Some(root) = append {
+            let text = std::fs::read_to_string(root.join("project.json")).map_err(|_| "The project to add to is gone.".to_string())?;
+            let now = match plan.region {
+                Some(r) => marz_capture::region::normalize_region(PxRect { x: r.x, y: r.y, w: r.w, h: r.h }, mon.width, mon.height).map(|r| (r.w, r.h)).ok(),
+                None => Some(marz_capture::region::even_size(mon.width, mon.height)),
+            };
+            if let (Some(first), Some(now)) = (first_part_size(&text), now)
+                && let Some(msg) = size_mismatch(first, now)
+            {
+                return Err(msg);
+            }
+        }
         crate::recorder::stop_meter(app); // the session opens the same mic
-        let out_dir = crate::projects::default_dir(app)?;
-        let name = recording_name(&local_stamp(), |n| out_dir.join(format!("{n}.marz")).exists());
+        let (out_dir, name) = match append {
+            Some(root) => {
+                let parts = root.join(marz_capture::parts::PARTS_DIR);
+                std::fs::create_dir_all(&parts).map_err(|e| e.to_string())?;
+                (parts, marz_capture::parts::next_part_number(root).to_string())
+            }
+            None => {
+                let out_dir = crate::projects::default_dir(app)?;
+                let name = recording_name(&local_stamp(), |n| out_dir.join(format!("{n}.marz")).exists());
+                (out_dir, name)
+            }
+        };
         let presets: Vec<String> = plan.presets.iter().map(|p| p.id.clone()).collect();
         let mic = plan.mic_id.is_some();
         let all_day = plan.all_day;
@@ -952,10 +998,13 @@ mod imp {
 
     /// Stop the recording and allow its folder (every part of an "All day") for the editor.
     fn finish(app: &AppHandle, live: Live) -> Shutdown {
+        let append = live.append;
         match live.session {
             Rec::Take(s) => Shutdown::Stopped((*s).stop().map_err(|e| e.to_string()).and_then(|r| {
-                crate::projects::allow_recording(app, &r.dir)?;
-                Ok(r.dir.to_string_lossy().into_owned())
+                // Record more: the part is adopted when the project opens again (`prepare_parts`).
+                let dir = append.unwrap_or(r.dir);
+                crate::projects::allow_recording(app, &dir)?;
+                Ok(dir.to_string_lossy().into_owned())
             })),
             Rec::AllDay(a) => Shutdown::AllDayStopped(a.stop().map_err(|e| e.to_string()).and_then(|r| {
                 for dir in &r.parts {
@@ -1127,6 +1176,7 @@ mod imp {
         RecState::default()
     }
     pub fn set_open(_app: &AppHandle, _open: bool) {}
+    pub fn set_append(_app: &AppHandle, _dir: Option<std::path::PathBuf>) {}
     pub fn arm_setup_keys(_app: &AppHandle) {}
     pub fn start(_app: &AppHandle, _plan: Plan) -> Result<(), String> {
         Err(NEEDS_WINDOWS.into())
@@ -1246,6 +1296,18 @@ mod tests {
             assert_eq!(plan(dto("region", vec![bad])), Err(PRESET_INVALID.to_string()));
         }
         assert!(plan(dto("region", vec![p("p1", "a", 0.1), p("p1", "b", 0.2)])).is_err());
+    }
+
+    #[test]
+    fn record_more_keeps_part_one_size() {
+        assert_eq!(first_part_size(r#"{"source":{"width":1920,"height":1080,"fps":60}}"#), Some((1920, 1080)));
+        let parts = r#"{"source":{"width":9,"height":9},"parts":[{"source":{"width":2560,"height":1440}},{"source":{"width":1,"height":1}}]}"#;
+        assert_eq!(first_part_size(parts), Some((2560, 1440)));
+        assert_eq!(size_mismatch((1920, 1080), (1920, 1080)), None);
+        assert_eq!(
+            size_mismatch((1920, 1080), (1280, 720)).as_deref(),
+            Some("Record more needs the same capture size as the first part (1920 x 1080). Pick that area and record again.")
+        );
     }
 
     #[test]
