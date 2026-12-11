@@ -17,6 +17,7 @@ mod secret;
 mod settings;
 mod thumbs;
 mod transcribe;
+mod video_import;
 mod webview;
 
 use tauri::Manager;
@@ -26,6 +27,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(projects::Allowed::default())
+        .manage(video_import::Imports::default())
         .manage(recorder::Recorder::default())
         .manage(recording::Recording::default())
         .manage(export::Exports::default())
@@ -46,6 +48,9 @@ pub fn run() {
             projects::projects_dir,
             projects::list_projects,
             projects::pick_project,
+            video_import::pick_import_video,
+            video_import::import_video,
+            video_import::cancel_video_import,
             projects::read_text,
             projects::write_project_json,
             projects::recover_project,
@@ -130,6 +135,7 @@ pub fn run() {
             // A running export must not leave FFmpeg or a `.part` file behind.
             if let tauri::RunEvent::Exit = event {
                 app.state::<export::Exports>().cancel_all();
+                app.state::<video_import::Imports>().cancel_on_exit();
                 ai::ai_cancel(app.state::<ai::AiRun>());
                 checklist::cancel_ai(&app.state::<checklist::ChecklistAi>());
             }

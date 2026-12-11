@@ -119,6 +119,7 @@ interface AiProvider {
 - **Status line** in the save-status slot while the pass runs: "Transcribing 40%", "Editing with AI", then "AI edit: 23 cuts, 6 zooms, captions. Ctrl+Z undoes it" (faint) until the next edit. Editing stays possible during the pass (see "Editing during a run").
 - **Tool ledger:** new row "Edit with AI" with its own hotkey; runs the pass again.
 - **Timeline:** AI cuts and zooms show a small "AI" tag on their cap; cut caps show the reason ("Silence", "Um", "Mistake"). The Captions lane becomes a real lane with the caption words as small blocks. Footer counts: "8 zooms / 23 cuts / 6 by AI".
+- **Review AI:** Compare AI on the timeline header bypasses AI cuts and zooms at the current source time, with manual edits, export, and undo history intact. AI blocks stay visible and selectable. Their inspector offers an Include AI cut or Include AI zoom switch. Each switch is saved and individually undoable. Moving or trimming an excluded AI edit makes it an included manual edit, like any edited AI block. A rerun or settings change keeps exclusion for suggestions with the same stable identity.
 - **Inspector, nothing selected:** the AI pass panel: pace slider (Tight to Loose), toggles for Silences, Ums, Mistakes, AI zooms, Captions, and the last run's languages and model.
 - **Inspector, caption word selected:** text field, "Hide from captions" toggle.
 - **Export:** the preset picker gets the "Burn captions" toggle.

@@ -61,17 +61,17 @@ export function previewMicFile(state: CleanState, dir: string | null, micFile: s
 }
 
 /** One line for the inspector under the noise switch. */
-export function cleanLine(state: CleanState, denoise: boolean): string {
-  if (!denoise) return "Preview and export use the original mic";
+export function cleanLine(state: CleanState, denoise: boolean, source = "mic"): string {
+  if (!denoise) return "Preview and export use the original " + source;
   switch (state.status) {
     case "browser":
-      return "Plays the original mic in the browser. The app cleans it";
+      return "Plays the original " + source + " in the browser. The app cleans it";
     case "cleaning":
-      return "Cleaning mic sound";
+      return "Cleaning " + (source === "mic" ? "mic sound" : source);
     case "ready":
-      return "Mic cleaned. Preview plays it";
+      return (source === "mic" ? "Mic" : "File audio") + " cleaned. Preview plays it";
     case "failed":
-      return "Could not clean the mic. Export uses the original";
+      return "Could not clean the " + source + ". Export uses the original";
     default:
       return "Cleans when the project opens";
   }

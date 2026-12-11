@@ -34,6 +34,8 @@ pub struct ProjectRow {
     pub cuts: usize,
     pub edited_at: u64,
     pub needs_recovery: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
     /// "archived", "rawRemoved" or none (archive.json).
     pub storage: Option<&'static str>,
 }
@@ -99,6 +101,7 @@ pub fn project_row(dir: &Path, ffprobe: Option<&Path>) -> Option<ProjectRow> {
             cuts: 0,
             edited_at: mtime_ms(&dir.join(CRASH_MARKER)),
             needs_recovery: true,
+            imported: false,
             storage: None,
         });
     }
@@ -117,6 +120,7 @@ pub fn project_row(dir: &Path, ffprobe: Option<&Path>) -> Option<ProjectRow> {
         cuts: len("cuts"),
         edited_at: mtime_ms(&file),
         needs_recovery: false,
+        imported: doc["source"]["origin"] == "import",
         storage: crate::archive::ArchiveState::read(dir).label(),
     })
 }

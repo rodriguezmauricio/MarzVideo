@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { lanesStore, readLanesView, writeLanesView } from "./state/lanesView";
-import { hasChecklist } from "@marz/format";
 import { ExportControl, ExportProgressLine, useExportDoneLine } from "./export/ExportStatus";
 import { useExportStore } from "./export/exportStore";
 import { Home } from "./home/Home";
@@ -15,7 +14,7 @@ import { Toolbar } from "./components/Toolbar";
 import { WarningBar } from "./components/WarningBar";
 import { keptSegments } from "@marz/timeline";
 import { refuseEmpty } from "./export/outputFrames";
-import { addCursorBlockAtPlayhead, addCutAtPlayhead, addLayoutAtPlayhead, addZoomAtPlayhead, deleteSelection, runAutoZoom } from "./state/actions";
+import { addCursorBlockAtPlayhead, addCutAtPlayhead, addLayoutAtPlayhead, addZoomAtPlayhead, deleteSelection, runAutoZoom, toggleChecklist } from "./state/actions";
 import { abortAiPass, answerModelAsk, loadTranscriptWords, startAiPass } from "./ai/aiActions";
 import { statusText } from "./ai/runAiPass";
 import { setCaptionStartAt } from "./captions/captionActions";
@@ -204,7 +203,9 @@ function Editor({ dir }: { dir: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
+      if (e.defaultPrevented || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
+      // Preserve Space for a keyboard-focused button. After a mouse seek, Space plays the clip.
+      if (e.code === "Space" && el.matches("button:focus-visible")) return;
       const s = useEditorStore.getState();
       const mod = e.ctrlKey || e.metaKey;
       const ex = useExportStore.getState();
@@ -243,7 +244,7 @@ function Editor({ dir }: { dir: string }) {
       else if (e.code === "KeyE" && e.shiftKey) void startAiPass();
       // Captions editor (DESIGN-SYSTEM.md Inspector, "Tabs" and "Transcript panel").
       else if (e.code === "KeyT" && s.words.length > 0) s.setInspectorTab(s.inspectorTab === "transcript" ? "edit" : "transcript");
-      else if (e.code === "KeyK" && s.project && hasChecklist(s.project)) s.setInspectorTab(s.inspectorTab === "checklist" ? "edit" : "checklist");
+      else if (e.code === "KeyK") toggleChecklist();
       else if (e.code === "KeyS" && s.selection?.kind === "word") setCaptionStartAt(s.selection.id, true);
       else if (e.code === "KeyJ" && s.selection?.kind === "word") setCaptionStartAt(s.selection.id, false);
       else if (e.code === "Enter" && s.selection?.kind === "word" && s.inspectorTab === "transcript") {
@@ -303,18 +304,17 @@ function Editor({ dir }: { dir: string }) {
       ) : (aiWarning ?? warning) ? (
         <WarningBar text={(aiWarning ?? warning)!} />
       ) : null}
-      {lanesExpanded && <Toolbar horizontal />}
-      <main className={project?.tracks.camera ? "main has-cam" : "main"}>
+      <main className="main">
         <div className="timecode" aria-hidden="true">
           {mmss(playheadUs)}
         </div>
         <div className="playline" data-testid="clock">
           Playhead {mmsst(playheadUs)} / Length {mmsst(project.durationUs)}
         </div>
-        {!lanesExpanded && <Toolbar />}
         <Preview />
         <Inspector compact={lanesExpanded} />
       </main>
+      <Toolbar />
       <Timeline expanded={lanesExpanded} onToggleLanes={toggleLanes} />
     </div>
   );

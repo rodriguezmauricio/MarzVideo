@@ -1,5 +1,5 @@
 import { transcriptParagraphs } from "@marz/autoedit";
-import { captionEdits, type Word } from "@marz/format";
+import { captionEdits, isEditIncluded, type Word } from "@marz/format";
 import { setCaptionText } from "@marz/timeline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { mmsst } from "../components/timecode";
@@ -81,7 +81,7 @@ export function TranscriptPanel() {
               const text = caps.overrides[w.id] ?? w.text;
               const fixed = caps.overrides[w.id] !== undefined && caps.overrides[w.id] !== w.text;
               const mid = (w.startUs + w.endUs) / 2;
-              const cut = project.edits.cuts.some((c) => mid >= c.startUs && mid < c.endUs);
+              const cut = project.edits.cuts.some((c) => isEditIncluded(c) && mid >= c.startUs && mid < c.endUs);
               const cls = [
                 "tr-w",
                 cut ? "cut" : "",

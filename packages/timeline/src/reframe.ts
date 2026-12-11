@@ -1,4 +1,4 @@
-import type { MarzEvent, Rect, VerticalHold, Zoom } from "@marz/format";
+import { isEditIncluded, type MarzEvent, type Rect, type VerticalHold, type Zoom } from "@marz/format";
 import { ease, zoomRectAt } from "./zoom";
 
 /** Smart vertical: where the 9:16 window aims (its horizontal centre, a share of the screen width).
@@ -95,7 +95,7 @@ export function autoAim(events: MarzEvent[], source: Size, durationUs: number, z
   }
   cursor.sort((a, b) => a.tUs - b.tUs);
   pois.push(...rests(cursor, durationUs));
-  for (const z of zooms) if (z.endUs > z.startUs) pois.push({ tUs: z.startUs, x: z.rect.x + z.rect.w / 2, rank: 0 });
+  for (const z of zooms) if (isEditIncluded(z) && z.endUs > z.startUs) pois.push({ tUs: z.startUs, x: z.rect.x + z.rect.w / 2, rank: 0 });
   // Same time: clicks and zooms before rests.
   pois.sort((a, b) => a.tUs - b.tUs || a.rank - b.rank);
 

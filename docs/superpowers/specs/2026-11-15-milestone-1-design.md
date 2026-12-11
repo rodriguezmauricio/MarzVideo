@@ -156,6 +156,8 @@ bubble sits in `corner` (which still picks the side column's side). Older builds
 - `edits.ai` (optional): `{ "paceUs": 300000, "kinds": { "silences", "fillers", "mistakes", "zooms", "captions" },
   "rejected": [ { "kind": "cut", "reason", "fromWordId", "toWordId" } | { "kind": "zoom", "candidateId" } ],
   "lastRun": { "at", "provider", "model", "languages" }, "lastResult": { "mistakes", "contextFillers", "zooms" } }`.
+- Imported video: optional `source.origin: "import"` marks a managed MP4 project. Its original mixed audio, when present, uses the editor audio track container with denoise off on first open. There is no separate system or microphone track in an imported mix, and older projects without the marker still behave as recordings.
+- AI review: cuts and zooms with `origin: "ai"` can carry optional `disabled: true`. They remain editable project items and have no effect on saved playback, captions or export while excluded. Absence means included. Optional `edits.ai.excludedEditKeys` remembers stable, kind-prefixed edit IDs through reruns and kind changes. Comparison is transient editor state.
 - Smart vertical (2026-11-19, owner's overnight pre-approval; design `2026-11-19-smart-vertical-design.md`): `edits.vertical`
   (optional) `{ "framing": "follow" | "fit", "cameraSlot": "top" | "bottom", "holds": [ { "id", "startUs", "endUs", "x" } ] }`.
   Missing = follow, slot from the camera corner, no holds; unknown values read as the default and are kept on save. `x` is the
@@ -184,6 +186,16 @@ the `mic.wav` and filter that made it; a mismatch means it is made again). Raw t
 
 **Coordinates:** in events, pixels in the captured source frame (origin top-left). In edits,
 normalized 0–1 relative to the source frame, so edits survive resolution/proxy changes.
+
+### Imported MP4 projects
+
+An imported MP4 produces a regular managed v1 project without modifying the selected file. The
+project stores video-only H.264 in `screen.mp4` and, when there is an audio stream, uses the mixed
+audio in `mic.wav` for playback and transcription. Both tracks share the same starting clock.
+When an audio track extends beyond the picture, the video holds its boundary frame.
+`source.origin: "import"` distinguishes imported projects on Home. Imported video has
+`source.cursor: "baked"`, a header-only event log, and mic noise removal off by default.
+Importing does not start AI editing. A cancelled or failed import does not publish a project.
 
 ### `events.jsonl` — one JSON object per line
 

@@ -1,4 +1,4 @@
-import type { Rect, Zoom } from "@marz/format";
+import { isEditIncluded, type Rect, type Zoom } from "@marz/format";
 
 export const FULL_RECT: Rect = { x: 0, y: 0, w: 1, h: 1 };
 export const MIN_RECT_SIZE = 0.05;
@@ -22,7 +22,7 @@ const lerpRect = (a: Rect, b: Rect, p: number): Rect => ({
 export function zoomRectAt(zooms: Zoom[], tUs: number): Rect {
   let active: Zoom | undefined;
   for (const z of zooms) {
-    if (z.endUs <= z.startUs) continue;
+    if (!isEditIncluded(z) || z.endUs <= z.startUs) continue;
     if (tUs < z.startUs || tUs >= z.endUs) continue;
     if (!active || z.startUs >= active.startUs) active = z;
   }

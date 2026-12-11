@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { drawKeysAt } from "../keys/keysDraw";
 import { canvasMeasure, captionLayout, cameraLayerFor, cameraMediaUs, drawCaptions, drawFrame, frameAt, layoutAt, staticLayout, strokesAt, type CaptionStyle, type VisibleStroke } from "@marz/compositor";
 import { keptSegments, outputDurationUs, outputToSource, sourceToOutput, strokeAtPoint, trackGain } from "@marz/timeline";
-import { audioEdits, cameraEdits, captionStyleFor, drawingStrokes, type Project } from "@marz/format";
+import { audioEdits, cameraEdits, captionStyleFor, drawingStrokes, isEditIncluded, type Project } from "@marz/format";
 import { addHold, updateHold } from "@marz/timeline";
 import { VERTICAL_SIZE, type Box } from "@marz/compositor";
 import { drawVertical } from "../vertical/drawVertical";
@@ -10,11 +10,11 @@ import { aimFrameAt, HOLD_LEN_US } from "../vertical/verticalActions";
 import { ensureCleanMic, previewMicFile, useCleanMic } from "../audio/cleanMic";
 import { useAppStore } from "../state/appStore";
 import { captionBlocks, captionStyle, loadCaptionFont } from "../ai/captionStyle";
-import { useEditorStore } from "../state/editorStore";
+import { previewProjectFor, useEditorStore } from "../state/editorStore";
 import { audioStep, mediaTimeUs, nextPlaybackTime, playbackEnded, sourceTimeUs, startTimeForPlay } from "../playback/clock";
 import { readFirstFrameUs } from "../playback/firstFrame";
 import { screenErrorText } from "../playback/screenError";
-import { mmss } from "./timecode";
+import { mmsst } from "./timecode";
 import { tokenColors } from "./cameraColors";
 import { useBackgroundImage } from "../background/backgroundImage";
 import { ZoomOverlay } from "./ZoomOverlay";
@@ -59,14 +59,16 @@ const CAMERA_SEEK_S = 0.25;
 const CAMERA_LOCK_S = 0.012;
 
 export function Preview() {
-  const project = useEditorStore((s) => s.project)!;
+  const saved = useEditorStore((s) => s.project)!;
+  const compareAi = useEditorStore((s) => s.compareAi);
+  const project = useMemo(() => previewProjectFor(saved, compareAi), [saved, compareAi]);
   const storage = useEditorStore((s) => s.storage)!;
   const playing = useEditorStore((s) => s.playing);
   const seekRequest = useEditorStore((s) => s.seekRequest);
   const selection = useEditorStore((s) => s.selection);
   const selectedZoom = selection?.kind === "zoom" ? project.edits.zooms.find((z) => z.id === selection.id) : undefined;
   // While a zoom is selected (and not playing) show the full frame so its area can be edited on the canvas.
-  const editingZoom = selectedZoom && !playing ? selectedZoom : undefined;
+  const editingZoom = selectedZoom && !playing && !compareAi ? selectedZoom : undefined;
   const selectedStroke = selection?.kind === "drawing" ? drawingStrokes(project).find((s) => s.id === selection.id) : undefined;
   const editingStroke = selectedStroke && !playing ? selectedStroke : undefined;
   const hasStrokes = drawingStrokes(project).length > 0;
@@ -444,7 +446,7 @@ export function Preview() {
     return () => el.removeEventListener("loadedmetadata", at);
   }, [micFile]);
 
-  const selectedCut = selection?.kind === "cut" ? project.edits.cuts.find((c) => c.id === selection.id) : undefined;
+  const selectedCut = selection?.kind === "cut" ? project.edits.cuts.find((c) => c.id === selection.id && isEditIncluded(c)) : undefined;
   const selectedFrame = selection?.kind === "frame";
   /** Drag the window in the Aim view: the selected Frame block (or a new one at the playhead) follows. */
   const onAimDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -476,7 +478,7 @@ export function Preview() {
     el.addEventListener("pointercancel", up);
   };
 
-  const caption = vertical
+  const caption = compareAi ? "Preview without AI cuts and zooms" : vertical
     ? selectedFrame
       ? "Drag the frame to aim this block"
       : "Vertical picture. Drag the frame to hold it here"
@@ -514,7 +516,7 @@ export function Preview() {
           <>
             <div className="pv-cut" data-testid="preview-cut" />
             <div className="pv-chip">
-              Cut {mmss(selectedCut.startUs)} to {mmss(selectedCut.endUs)}. Removed from export
+              Cut {mmsst(selectedCut.startUs)} to {mmsst(selectedCut.endUs)}. Removed from export
             </div>
           </>
         )}

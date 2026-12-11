@@ -108,6 +108,7 @@ Live controls (hotkeys + floating mini toolbar)
 ## 13. Storage
 
 * Projects saved locally. Crash-safe recording plus recovery on next launch.
+* Import an external MP4 into the local projects folder as an editable project. Open it with the original mixed audio (when present) and find it later in Recent projects.
 * Manual archive to Google Drive, triggered by the user only.
 * Option to remove heavy raw files locally after archive, keeping lightweight proxies for editing.
 

@@ -56,6 +56,7 @@ const ZoomSchema = z.preprocess(
       origin: z.enum(ZOOM_ORIGINS),
       /** The zoom candidate an AI zoom was picked from (`k1..kN`). */
       candidateId: z.string().optional(),
+      disabled: z.unknown().optional(),
     })
     .passthrough(),
 );
@@ -75,6 +76,7 @@ const CutSchema = z.preprocess(
       origin: z.enum(CUT_ORIGINS).optional(),
       /** Why the AI pass cut it. An unknown reason is dropped from the type but kept on save. */
       reason: z.enum(CUT_REASONS).optional(),
+      disabled: z.unknown().optional(),
     })
     .passthrough(),
 );
@@ -139,6 +141,7 @@ const AiEditsSchema = z
     paceUs: Us,
     kinds: AiKindsSchema,
     rejected: z.array(z.union([RejectedAiEditSchema, z.unknown()])).default([]),
+    excludedEditKeys: z.array(z.string()).optional(),
     lastRun: z
       .object({ at: z.string(), provider: z.string(), model: z.string(), languages: z.array(z.string()) })
       .passthrough()
@@ -330,6 +333,7 @@ export type AiEdits = {
   paceUs: number;
   kinds: AiKinds;
   rejected: RejectedAiEdit[];
+  excludedEditKeys?: string[];
   lastRun?: { at: string; provider: string; model: string; languages: string[] };
   lastResult?: unknown;
 };
@@ -396,6 +400,9 @@ export function captionStyleFor(p: Project, preset: CaptionPresetId): CaptionSty
 
 /** Whether an edit came from the AI pass. */
 export const isAiEdit = (e: { origin?: string }): boolean => e.origin === "ai";
+
+/** A saved review choice affects AI edits only. Older projects have no disabled field. */
+export const isEditIncluded = (e: { origin?: string; disabled?: unknown }): boolean => !isAiEdit(e) || e.disabled !== true;
 export type Corner = (typeof CORNERS)[number];
 export const PIP_CORNERS: readonly Corner[] = CORNERS;
 
