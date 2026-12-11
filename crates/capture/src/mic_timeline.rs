@@ -4,6 +4,42 @@
 /// Gaps up to this many frames (5 ms at 48 kHz) are treated as jitter and not padded.
 const JITTER_FRAMES: u64 = 240;
 
+pub const MIC_DIAGNOSTICS_FILE: &str = "mic.diagnostics.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaddingKind {
+    Gap,
+    Tail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Padding {
+    pub start_frame: u64,
+    pub end_frame: u64,
+    pub start_us: i64,
+    pub end_us: i64,
+    pub kind: PaddingKind,
+}
+
+impl Padding {
+    pub fn from_frames(start_frame: u64, end_frame: u64, kind: PaddingKind, rate: u32, offset_us: i64) -> Self {
+        Self {
+            start_frame,
+            end_frame,
+            start_us: offset_us + frames_to_us(start_frame, rate),
+            end_us: offset_us + frames_to_us(end_frame, rate),
+            kind,
+        }
+    }
+}
+
+pub fn frames_to_us(frames: u64, rate: u32) -> i64 {
+    (u128::from(frames) * 1_000_000 / u128::from(rate)) as i64
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicAction {
     /// Discard the packet (recording is paused or has not started).
@@ -23,6 +59,7 @@ pub struct MicTimeline {
     reanchor: bool,
     written: u64,
     padded_frames: u64,
+    gap_frames: Vec<(u64, u64)>,
     /// Clock position minus samples written, after padding, at the last packet (frames).
     last_drift_frames: i64,
     /// Largest absolute value of `last_drift_frames` seen.
@@ -31,7 +68,7 @@ pub struct MicTimeline {
 
 impl MicTimeline {
     pub fn new(rate: u32) -> Self {
-        Self { rate, from_zero: false, first_rec_us: None, anchor: None, reanchor: false, written: 0, padded_frames: 0, last_drift_frames: 0, max_drift_frames: 0 }
+        Self { rate, from_zero: false, first_rec_us: None, anchor: None, reanchor: false, written: 0, padded_frames: 0, gap_frames: Vec::new(), last_drift_frames: 0, max_drift_frames: 0 }
     }
 
     /// A timeline whose file starts at recording time 0 (offset 0) whenever its first packet
@@ -77,6 +114,9 @@ impl MicTimeline {
                 if expected > self.written + JITTER_FRAMES {
                     silence_before = expected - self.written;
                     self.padded_frames += silence_before;
+                    if !self.from_zero {
+                        self.gap_frames.push((self.written, expected));
+                    }
                     self.written += silence_before;
                 }
                 self.last_drift_frames = expected as i64 - self.written as i64;
@@ -123,6 +163,18 @@ impl MicTimeline {
         let add = target.saturating_sub(self.written);
         self.written += add;
         add
+    }
+
+    /// Inserted ranges clipped to the final file after `finish` and physical truncation.
+    pub fn padding(&self, frames: u64, tail: u64, offset_us: i64) -> Vec<Padding> {
+        let span = |(start, end, kind)| Padding::from_frames(start, end, kind, self.rate, offset_us);
+        let mut spans: Vec<_> = self.gap_frames.iter().copied().take_while(|(start, _)| *start < frames)
+            .map(|(start, end)| span((start, end.min(frames), PaddingKind::Gap))).collect();
+        let tail_start = self.written.saturating_sub(tail);
+        if tail > 0 && tail_start < frames {
+            spans.push(span((tail_start, frames, PaddingKind::Tail)));
+        }
+        spans
     }
 
     /// Frames written beyond `duration_us`, for the caller to truncate.
@@ -186,6 +238,25 @@ mod tests {
         assert_eq!(t.padded_us(), 20_000);
         // and the timeline is back on the clock
         assert_eq!(t.packet(hns_ms(50), PKT), MicAction::Write { silence_before: 0 });
+    }
+
+    #[test]
+    fn evidence_uses_final_wav_frames_and_recording_offset() {
+        let mut t = MicTimeline::new(RATE);
+        t.packet(hns_ms(250), PKT);
+        t.packet(hns_ms(260), PKT);
+        t.packet(hns_ms(290), PKT);
+        t.packet(None, PKT);
+        t.packet(hns_ms(320), PKT); // a pause is not a gap
+        let tail = t.finish(75_000);
+        let offset = t.first_rec_us().unwrap();
+        assert_eq!(t.padding(3_600, tail, offset), [
+            Padding { start_frame: 960, end_frame: 1_920, start_us: 270_000, end_us: 290_000, kind: PaddingKind::Gap },
+            Padding { start_frame: 2_880, end_frame: 3_600, start_us: 310_000, end_us: 325_000, kind: PaddingKind::Tail },
+        ]);
+        assert_eq!(t.padding(1_200, tail, offset), [
+            Padding { start_frame: 960, end_frame: 1_200, start_us: 270_000, end_us: 275_000, kind: PaddingKind::Gap },
+        ]);
     }
 
     #[test]

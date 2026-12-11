@@ -197,6 +197,9 @@ input { font: inherit; color: inherit; letter-spacing: inherit; text-transform: 
 .tl-gutter { flex: none; width: 240px; }
 .lb { display: flex; align-items: center; padding-left: 24px; border-bottom: 1px solid var(--line); }
 .lb.later { color: var(--faint); }
+.tl-open-audio { display: inline-flex; gap: 6px; align-items: center; text-decoration: underline; }
+.mic-gap-picker { display: grid; gap: 4px; margin-top: 8px; }
+.mic-gap-picker select { width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--ink); font: inherit; }
 .lb-vol { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--faint); }
 .lb-vol span { width: 44px; height: 4px; background: var(--thumb-line); position: relative; }
 .lb-vol span i { position: absolute; left: 0; top: 0; height: 4px; background: var(--accent-on-ink); }

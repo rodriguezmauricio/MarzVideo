@@ -74,6 +74,7 @@ MyRecording.marz/
   events.jsonl     input events (recorder-owned, append-only)
   screen.mp4       fragmented MP4, H.264, constant frame rate
   mic.wav          48 kHz PCM
+  mic.diagnostics.json optional evidence for inserted microphone silence in a newly stopped regular take
   mic.opus         instead of mic.wav in a closed "All day" part (2026-11-29): Ogg Opus, mono, 48 kbps, same
                    timing (pre-skip). `tracks.mic.file` names whichever the take has; readers use that field.
                    "All day" parts also have a smaller screen.mp4 (fits 1280 x 720, 10 fps) than `source`, like a
@@ -186,6 +187,16 @@ the `mic.wav` and filter that made it; a mismatch means it is made again). Raw t
 
 **Coordinates:** in events, pixels in the captured source frame (origin top-left). In edits,
 normalized 0–1 relative to the source frame, so edits survive resolution/proxy changes.
+
+### Microphone evidence
+
+A regular take with a microphone can include `mic.diagnostics.json`. Its version 1 fields are
+`sampleRate`, `frames` (final WAV frame count), `offsetUs`, `deviceLost`, and `padding`.
+Each padding interval gives `startFrame` and `endFrame` in the final WAV and `startUs` and
+`endUs` on that take's clock, all half-open. `kind: "gap"` is silence inserted between packets.
+`kind: "tail"` is silence appended when finishing the file. The sidecar records inserted audio
+only. A gap does not identify a microphone or driver fault, and silence captured from the
+microphone is not an inserted gap. Earlier projects, imports and All day takes can lack this file.
 
 ### Imported MP4 projects
 

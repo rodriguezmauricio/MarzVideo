@@ -4,6 +4,7 @@ import { setAudioOption, setTrackFade, setTrackMuted, setTrackVolume } from "@ma
 import { cleanLine, useCleanMic } from "../audio/cleanMic";
 import { useEditorStore } from "../state/editorStore";
 import { Toggle } from "./Inspector";
+import { MicReview } from "../audio/MicReview";
 
 /** Fade lengths offered (same length in and out). */
 const FADES: Array<[string, number]> = [
@@ -76,7 +77,8 @@ export function AudioBlock({ project }: { project: Project }) {
   if (!mic && !system) return null;
   return (
     <div className="insp-audio">
-      <div className="mut insp-sec">Audio</div>
+      <div className="mut insp-sec" id="project-audio" tabIndex={-1}>Audio</div>
+      {mic && <MicReview project={project} />}
       {mic && <TrackRows project={project} track="mic" />}
       {system && <TrackRows project={project} track="system" />}
       {mic && (

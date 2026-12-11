@@ -258,6 +258,21 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const labels = zoomLabels(project.edits.zooms);
   const mic = project.tracks.mic;
   const audioLabel = project.source.origin === "import" ? "File audio" : "Mic";
+  const report = useEditorStore(s => s.micReport);
+  const audioControl = mic ? (
+    <button type="button" className="tl-open-audio" aria-label={`Open ${audioLabel.toLowerCase()} audio review`}
+      onClick={() => {
+        select(null);
+        useEditorStore.getState().setInspectorTab("edit");
+        requestAnimationFrame(() => {
+          const heading = document.getElementById("project-audio");
+          heading?.focus({ preventScroll: true });
+          heading?.scrollIntoView({ block: "start" });
+        });
+      }}>
+      {audioLabel} <Icon name="layers" size={12} />{report?.gaps.length ? report.gaps.length : ""}
+    </button>
+  ) : audioLabel;
   const sys = project.tracks.system;
   const cam = project.tracks.camera;
   /** A Later lane that this recording fills: computer sound, or the camera. */
@@ -351,7 +366,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
         <div className="lb" style={{ height: rows.ruler }} />
         <div className="lb" style={{ height: rows.screen }}>Screen</div>
         <div className="lb" style={{ height: MAIN_TRACK }}>Edits</div>
-        <div className="lb" style={{ height: rows.mic }}>{audioLabel}</div>
+        <div className="lb" style={{ height: rows.mic }}>{audioControl}</div>
       </div>
       <div ref={viewportRef} className="tl-scroll">
         <div ref={trackRef} className="tl-tracks" style={{ width: width + TAIL_PX }} {...scrub}>
@@ -471,7 +486,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           <div className="lb" style={{ height: rows.ruler }} />
           <div className="lb" style={{ height: rows.screen }}>Screen</div>
           <div className="lb" style={{ height: rows.mic }}>
-            {audioLabel}
+            {audioControl}
             {expanded && mic && (
               <span className="lb-vol" aria-label={audioLabel + " volume"}>
                 <span><i style={{ width: `${Math.round(Math.min(1, Math.max(0, mic.volume)) * 100)}%` }} /></span>

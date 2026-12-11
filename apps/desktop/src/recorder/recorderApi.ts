@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import type { LiveWord } from "@marz/autoedit";
+import { desktopMicTest, fakeMicTest, type MicTestApi } from "./micTest";
 import type { NormRect, PxRect } from "./regionMath";
 import type { Monitor, RecordOptions } from "./recorderStore";
 
@@ -52,6 +53,7 @@ export const REGION_TOO_SMALL = "Region is too small. Drag at least 64 x 64.";
 export interface RecorderApi {
   fake: boolean;
   monitor: Monitor;
+  micTest: MicTestApi;
   info(): Promise<BarInfo>;
   /** Null when the region is fine, else the sentence to show (from the engine's normalize_region). */
   checkRegion(r: PxRect): Promise<string | null>;
@@ -135,6 +137,7 @@ function tauriApi(): RecorderApi {
   return {
     fake: false,
     monitor,
+    micTest: desktopMicTest,
     info: () => invoke<BarInfo>("recorder_setup"),
     checkRegion: (rect) =>
       invoke("check_region", { rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) } })
@@ -242,6 +245,7 @@ function fakeApi(): RecorderApi {
   return {
     fake: true,
     monitor: FAKE_MONITOR,
+    micTest: fakeMicTest(p.get("micTest")),
     info: async () => ({
       mics: error === "mic" ? [] : [{ id: "usb", name: "Studio mic (USB)", default: true }, { id: "array", name: "Microphone array", default: false }],
       cameras: error === "nocamera" ? [] : [{ id: "cam", name: "Integrated Webcam" }],

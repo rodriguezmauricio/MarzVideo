@@ -11,6 +11,7 @@
 use crate::recorder::Rect;
 use marz_capture::project::{NormRect, ZoomPreset};
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 pub const STATE_EVENT: &str = "recorder://state";
 pub const WARNING_EVENT: &str = "recorder://warning";
@@ -278,11 +279,12 @@ pub struct Slot<T> {
     starting: Option<u64>,
     stopping: bool,
     pending_fail: Option<(u64, String)>,
+    mic_test: Option<Arc<AtomicBool>>,
 }
 
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Slot { live: None, live_attempt: 0, starting: None, stopping: false, pending_fail: None }
+        Slot { live: None, live_attempt: 0, starting: None, stopping: false, pending_fail: None, mic_test: None }
     }
 }
 
@@ -318,8 +320,32 @@ impl<T> Slot<T> {
         self.starting.is_some()
     }
 
+    fn setup_mic_idle(&self) -> bool {
+        self.live.is_none() && self.starting.is_none() && !self.stopping && self.mic_test.is_none()
+    }
+
+    fn begin_mic_test(&mut self) -> Result<Arc<AtomicBool>, String> {
+        if !self.setup_mic_idle() {
+            return Err("The microphone is busy. Finish the current test or recording first.".into());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.mic_test = Some(cancel.clone());
+        Ok(cancel)
+    }
+
+    fn cancel_mic_test(&self) -> bool {
+        self.mic_test.as_ref().is_some_and(|cancel| !cancel.swap(true, Ordering::AcqRel))
+    }
+
+    fn finish_mic_test(&mut self) {
+        self.mic_test = None;
+    }
+
     /// A start may begin: nothing running, starting or stopping.
     pub fn begin_start(&mut self, attempt: u64) -> Result<(), String> {
+        if self.mic_test.is_some() {
+            return Err("Finish or cancel the microphone test before recording.".into());
+        }
         if self.starting.is_some() {
             return Err("The recording is starting.".into());
         }
@@ -386,6 +412,9 @@ impl<T> Slot<T> {
 }
 
 pub use imp::{arm_setup_keys, set_append, set_open, shutdown, Recording};
+pub(crate) use imp::{cancel_mic_test, setup_mic_idle};
+#[cfg(windows)]
+pub(crate) use imp::{begin_mic_test, finish_mic_test};
 
 /// Start recording with the bar's setup. Returns once the engine reports Recording.
 #[tauri::command(async)]
@@ -619,6 +648,27 @@ mod imp {
 
     fn is_open(app: &AppHandle) -> bool {
         state(app).open.load(Ordering::SeqCst)
+    }
+
+    pub fn setup_mic_idle(app: &AppHandle) -> bool {
+        is_open(app) && lock(&state(app).slot).setup_mic_idle()
+    }
+
+    pub fn begin_mic_test(app: &AppHandle) -> Result<Arc<AtomicBool>, String> {
+        let st = state(app);
+        let mut slot = lock(&st.slot);
+        if !st.open.load(Ordering::Acquire) {
+            return Err("Open the recorder setup before testing the microphone.".into());
+        }
+        slot.begin_mic_test()
+    }
+
+    pub fn cancel_mic_test(app: &AppHandle) -> bool {
+        lock(&state(app).slot).cancel_mic_test()
+    }
+
+    pub fn finish_mic_test(app: &AppHandle) {
+        lock(&state(app).slot).finish_mic_test();
     }
 
     pub fn is_live(app: &AppHandle) -> bool {
@@ -1169,6 +1219,9 @@ mod imp {
     #[derive(Default)]
     pub struct Recording;
 
+    pub fn setup_mic_idle(_app: &AppHandle) -> bool { false }
+    pub fn cancel_mic_test(_app: &AppHandle) -> bool { false }
+
     pub fn is_live(_app: &AppHandle) -> bool {
         false
     }
@@ -1385,6 +1438,23 @@ mod tests {
         s.begin_start(4).unwrap();
         assert_eq!(s.attach(4, "next"), None);
         assert_eq!(s.live(), Some(&"next"));
+    }
+
+    #[test]
+    fn mic_test_and_recording_start_reserve_the_same_device() {
+        let mut slot = Slot::<()>::default();
+        let cancellation = slot.begin_mic_test().unwrap();
+        assert!(slot.begin_mic_test().is_err());
+        assert!(slot.begin_start(1).is_err());
+        assert!(slot.cancel_mic_test());
+        assert!(!slot.cancel_mic_test());
+        assert!(cancellation.load(Ordering::Acquire));
+        assert!(slot.begin_start(2).is_err()); // cancelled but device is still closing
+        slot.finish_mic_test();
+        assert!(slot.begin_start(3).is_ok());
+        assert!(slot.begin_mic_test().is_err());
+        slot.start_failed();
+        assert!(slot.begin_mic_test().is_ok());
     }
 
     #[test]

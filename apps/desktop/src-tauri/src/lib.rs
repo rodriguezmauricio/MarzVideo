@@ -69,6 +69,8 @@ pub fn run() {
             recorder::drag_bar,
             recorder::start_mic_meter,
             recorder::stop_mic_meter,
+            recorder::start_mic_test,
+            recorder::cancel_mic_test,
             recording::start_recording,
             recording::pause_recording,
             recording::resume_recording,
@@ -136,6 +138,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 app.state::<export::Exports>().cancel_all();
                 app.state::<video_import::Imports>().cancel_on_exit();
+                recording::cancel_mic_test(app);
                 ai::ai_cancel(app.state::<ai::AiRun>());
                 checklist::cancel_ai(&app.state::<checklist::ChecklistAi>());
             }

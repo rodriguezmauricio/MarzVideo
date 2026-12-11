@@ -192,3 +192,8 @@ Checked in Edge (Playwright) at 1440 x 900 and 1280 x 720 on `samples/demo.marz`
 ## Home MP4 import (11 Dec 2026)
 
 - Home and Home-Empty mockups predate Import MP4. The live hero adds the attached Import MP4 button and adjusts the empty tracks preview width so the three actions clear it at 1280 px. Import progress and recovery use the existing ruled banner treatment.
+
+## Recorder microphone test (11 Dec 2026)
+
+- The setup mockup predates microphone testing. Test mic is the first chip under the bar to preserve the existing bar width. It opens the diagnostic panel above the bar, following the same layout as the Checklist setup panel.
+- In both timeline views, the mic or file audio label opens the Audio inspector. Its review controls use existing outlined playback buttons and a timestamp picker.

@@ -9,6 +9,7 @@ import { createAutosave, type SaveStatus } from "../storage/autosave";
 import type { ProjectStorage } from "../storage/types";
 import { withMedia } from "../storage/withMedia";
 import { loadEventsOrEmpty } from "./loadEvents";
+import { readCaptureReport, type CaptureReport } from "../audio/captureReport";
 
 export type InspectorTab = "edit" | "transcript" | "checklist";
 
@@ -69,6 +70,7 @@ type EditorState = {
   project: Project | null;
   events: MarzEvent[];
   history: History | null;
+  micReport: CaptureReport | null;
   /** Playhead in SOURCE time (microseconds). The timeline shows source time with cuts as blocks. */
   playheadUs: number;
   playing: boolean;
@@ -132,6 +134,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   project: null,
   events: [],
   history: null,
+  micReport: null,
   playheadUs: 0,
   playing: false,
   warning: null,
@@ -185,6 +188,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       const read = parseProject(JSON.parse(await storage.readText("project.json")));
       const parts = projectParts(read);
+      const micReport = await readCaptureReport(storage, read);
       // Every part's own events.jsonl, moved onto the project's time (part 1 is the root file).
       const perPart = parts.length ? await Promise.all(parts.map((p) => loadEventsOrEmpty(() => storage.readText(partPath(p, "events.jsonl"))))) : [];
       const { events, warning } = parts.length
@@ -240,6 +244,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         loadingText: null,
         newPartUs,
         storage: withMedia(storage, archive),
+        micReport,
         baseStorage: storage,
         archive,
         project,
