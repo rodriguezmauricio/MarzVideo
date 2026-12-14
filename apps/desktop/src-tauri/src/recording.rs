@@ -116,7 +116,7 @@ pub fn plan(dto: RecordOptionsDto) -> Result<Plan, String> {
     presets.sort_by(|a, b| a.id.cmp(&b.id));
     let checklist = crate::checklist::topics(&dto.checklist);
     let plan = Plan { region, mic_id: dto.mic_id, system_audio: dto.system_audio, camera_id: dto.camera_id, cursor_hidden: dto.cursor_hidden, log_keys: dto.log_keys, presets, checklist, all_day: dto.all_day, hide_all: dto.hide_all };
-    Ok(if plan.all_day { Plan { system_audio: false, camera_id: None, log_keys: false, checklist: Vec::new(), ..plan } } else { plan })
+    Ok(if plan.all_day { Plan { camera_id: None, log_keys: false, checklist: Vec::new(), ..plan } } else { plan })
 }
 
 /// Record more: the size part 1 was recorded at (`parts[0].source`, else `source`), from `project.json`.
@@ -1244,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn all_day_drops_camera_sound_keys_and_checklist() {
+    fn all_day_drops_camera_keys_and_checklist_but_keeps_computer_sound() {
         let mut d = dto("full", vec![p("p1", "Code", 0.1)]);
         d.all_day = true;
         d.camera_id = Some("cam".into());
@@ -1253,7 +1253,7 @@ mod tests {
         d.checklist = vec!["Intro".into()];
         let pl = plan(d).unwrap();
         assert!(pl.all_day);
-        assert_eq!((pl.camera_id, pl.system_audio, pl.log_keys, pl.checklist.len()), (None, false, false, 0));
+        assert_eq!((pl.camera_id, pl.system_audio, pl.log_keys, pl.checklist.len()), (None, true, false, 0));
         assert_eq!(pl.mic_id.as_deref(), Some("mic"), "the voice is the point");
         assert_eq!(pl.presets.len(), 1);
     }

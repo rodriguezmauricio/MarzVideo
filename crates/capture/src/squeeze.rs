@@ -8,6 +8,9 @@
 //! project that plays: before the `project.json` write it still names `mic.wav`; after it, a leftover
 //! WAV is deleted on the next run. Opus keeps the timing: the encoder delay is stored as pre-skip,
 //! which FFmpeg and Chromium drop when decoding (checked by `beep_stays_on_time`).
+//!
+//! The computer's sound (`system.wav`, 48 kHz stereo s16, about 690 MB per hour) gets the same
+//! treatment: `system.opus`, stereo, 64 kbps (VBR, so the long silent stretches cost almost nothing).
 
 use crate::CaptureError;
 use crate::ffmpeg::command;
@@ -21,6 +24,10 @@ pub const MIC_WAV: &str = "mic.wav";
 pub const MIC_OPUS: &str = "mic.opus";
 /// Opus bit rate for the voice: clear speech for content (measured on his voice, 29 Nov).
 pub const OPUS_KBPS: u32 = 48;
+pub const SYSTEM_WAV: &str = "system.wav";
+pub const SYSTEM_OPUS: &str = "system.opus";
+/// Opus bit rate for the computer's sound (stereo music and video stay clear).
+pub const SYSTEM_OPUS_KBPS: u32 = 64;
 /// The squeezed file may differ from the WAV by this much (Opus pads to whole 20 ms frames).
 const LENGTH_SLACK_S: f64 = 0.03;
 
@@ -35,10 +42,16 @@ pub enum Squeezed {
 
 /// FFmpeg arguments: `wav` to Ogg Opus at `OPUS_KBPS`, mono, written to `out`.
 pub fn opus_args(wav: &Path, out: &Path) -> Vec<String> {
-    let kbps = format!("{OPUS_KBPS}k");
+    opus_args_for(wav, out, 1, OPUS_KBPS)
+}
+
+/// FFmpeg arguments: `wav` to Ogg Opus with `channels` at `kbps`, written to `out`.
+pub fn opus_args_for(wav: &Path, out: &Path, channels: u16, kbps: u32) -> Vec<String> {
+    let kbps = format!("{kbps}k");
+    let ch = channels.to_string();
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].iter().map(|s| s.to_string()).collect();
     a.push(wav.to_string_lossy().into_owned());
-    a.extend(["-map_metadata", "-1", "-ac", "1", "-c:a", "libopus", "-b:a", &kbps, "-vbr", "on", "-application", "audio", "-frame_duration", "20", "-f", "ogg"].iter().map(|s| s.to_string()));
+    a.extend(["-map_metadata", "-1", "-ac", &ch, "-c:a", "libopus", "-b:a", &kbps, "-vbr", "on", "-application", "audio", "-frame_duration", "20", "-f", "ogg"].iter().map(|s| s.to_string()));
     a.push(out.to_string_lossy().into_owned());
     a
 }
@@ -55,15 +68,41 @@ fn duration_s(ffprobe: &Path, file: &Path) -> Result<f64, CaptureError> {
         .map_err(|_| CaptureError::Encoder(format!("cannot read the length of {}", file.display())))
 }
 
-/// Squeeze the closed part in `dir` (see the module notes). Safe to run again on the same folder.
+/// Squeeze the closed part's voice in `dir` (see the module notes). Safe to run again on the same folder.
 pub fn squeeze_mic(dir: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Squeezed, CaptureError> {
+    squeeze_track(dir, ffmpeg, ffprobe, Track { key: "mic", wav: MIC_WAV, opus: MIC_OPUS, channels: 1, kbps: OPUS_KBPS })
+}
+
+/// Squeeze the closed part's computer sound in `dir`. Safe to run again on the same folder.
+pub fn squeeze_system(dir: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Squeezed, CaptureError> {
+    squeeze_track(dir, ffmpeg, ffprobe, Track { key: "system", wav: SYSTEM_WAV, opus: SYSTEM_OPUS, channels: 2, kbps: SYSTEM_OPUS_KBPS })
+}
+
+/// Squeeze every audio track of a closed "All day" part. True when nothing failed.
+pub fn squeeze_all(dir: &Path, ffmpeg: &Path, ffprobe: &Path) -> bool {
+    let mic = squeeze_mic(dir, ffmpeg, ffprobe).is_ok();
+    let system = squeeze_system(dir, ffmpeg, ffprobe).is_ok();
+    mic && system
+}
+
+/// One audio track of a project: its `tracks` key, files, and Opus settings.
+#[derive(Debug, Clone, Copy)]
+struct Track {
+    key: &'static str,
+    wav: &'static str,
+    opus: &'static str,
+    channels: u16,
+    kbps: u32,
+}
+
+fn squeeze_track(dir: &Path, ffmpeg: &Path, ffprobe: &Path, t: Track) -> Result<Squeezed, CaptureError> {
     let text = fs::read_to_string(dir.join("project.json"))?;
     let mut doc: Value = serde_json::from_str(&text).map_err(|e| CaptureError::Encoder(format!("unreadable project.json: {e}")))?;
-    let wav = dir.join(MIC_WAV);
-    let opus = dir.join(MIC_OPUS);
-    match doc["tracks"]["mic"]["file"].as_str() {
-        Some(MIC_WAV) => {}
-        Some(MIC_OPUS) => {
+    let wav = dir.join(t.wav);
+    let opus = dir.join(t.opus);
+    match doc["tracks"][t.key]["file"].as_str() {
+        Some(f) if f == t.wav => {}
+        Some(f) if f == t.opus => {
             // A crash after the project.json write left the WAV behind.
             if wav.exists() && opus.exists() {
                 fs::remove_file(&wav)?;
@@ -75,8 +114,8 @@ pub fn squeeze_mic(dir: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Squeezed
     if !wav.exists() {
         return Ok(Squeezed::Skipped);
     }
-    let part = dir.join(format!("{MIC_OPUS}.part"));
-    let out = command(ffmpeg).args(opus_args(&wav, &part)).stdin(Stdio::null()).stdout(Stdio::null()).output()?;
+    let part = dir.join(format!("{}.part", t.opus));
+    let out = command(ffmpeg).args(opus_args_for(&wav, &part, t.channels, t.kbps)).stdin(Stdio::null()).stdout(Stdio::null()).output()?;
     if !out.status.success() {
         let _ = fs::remove_file(&part);
         return Err(CaptureError::Encoder(format!("opus encode failed: {}", String::from_utf8_lossy(&out.stderr).trim())));
@@ -84,10 +123,10 @@ pub fn squeeze_mic(dir: &Path, ffmpeg: &Path, ffprobe: &Path) -> Result<Squeezed
     let (want, got) = (duration_s(ffprobe, &wav)?, duration_s(ffprobe, &part)?);
     if (want - got).abs() > LENGTH_SLACK_S {
         let _ = fs::remove_file(&part);
-        return Err(CaptureError::Encoder(format!("opus length {got:.3} s does not match the mic {want:.3} s")));
+        return Err(CaptureError::Encoder(format!("opus length {got:.3} s does not match the {} {want:.3} s", t.key)));
     }
     fs::rename(&part, &opus)?;
-    doc["tracks"]["mic"]["file"] = Value::String(MIC_OPUS.into());
+    doc["tracks"][t.key]["file"] = Value::String(t.opus.into());
     let text = serde_json::to_string_pretty(&doc).map_err(std::io::Error::other)? + "\n";
     write_atomic(dir, "project.json", &text)?;
     fs::remove_file(&wav)?;
@@ -163,6 +202,35 @@ mod tests {
         assert!((len - 3.0).abs() < LENGTH_SLACK_S, "length {len}");
         // A second run does nothing.
         assert_eq!(squeeze_mic(&dir, &ffmpeg, &ffprobe).unwrap(), Squeezed::Skipped);
+    }
+
+    #[test]
+    fn computer_sound_is_squeezed_in_stereo() {
+        let (Ok(ffmpeg), Ok(ffprobe)) = (find_ffmpeg(), find_ffprobe()) else {
+            eprintln!("skipped computer_sound_is_squeezed_in_stereo: ffmpeg or ffprobe not found");
+            return;
+        };
+        let dir = temp_dir("system");
+        let ok = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:sample_rate=48000:d=3", "-ac", "2", "-c:a", "pcm_s16le"])
+            .arg(dir.join(SYSTEM_WAV))
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        beep_wav(&ffmpeg, &dir.join(MIC_WAV));
+        let doc = serde_json::json!({ "version": 1, "id": "x", "name": "Part", "tracks": {
+            "screen": { "file": "screen.mp4", "offsetUs": 0 },
+            "mic": { "file": MIC_WAV, "offsetUs": 0, "volume": 1, "muted": false },
+            "system": { "file": SYSTEM_WAV, "offsetUs": 0, "volume": 1, "muted": false } }, "edits": { "cuts": [] } });
+        fs::write(dir.join("project.json"), serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        assert!(squeeze_all(&dir, &ffmpeg, &ffprobe));
+        assert!(!dir.join(SYSTEM_WAV).exists() && !dir.join(MIC_WAV).exists());
+        let doc: Value = serde_json::from_str(&fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
+        assert_eq!(doc["tracks"]["system"]["file"], SYSTEM_OPUS);
+        assert_eq!(doc["tracks"]["mic"]["file"], MIC_OPUS);
+        let o = Command::new(&ffprobe).args(["-v", "error", "-show_entries", "stream=channels", "-of", "csv=p=0"]).arg(dir.join(SYSTEM_OPUS)).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "2");
+        assert_eq!(squeeze_system(&dir, &ffmpeg, &ffprobe).unwrap(), Squeezed::Skipped, "a second run does nothing");
     }
 
     #[test]

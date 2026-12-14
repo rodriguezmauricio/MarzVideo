@@ -31,6 +31,7 @@ describe("all day size", () => {
     expect(allDayMbPerHour(1920, 1080, false)).toBe(75);
     expect(allDayMbPerHour(640, 360, true)).toBe(40); // a small region: 19 MB screen
     expect(allDayMbPerHour(64, 64, false)).toBe(10); // never under 10 MB of screen
+    expect(allDayMbPerHour(1920, 1080, true, true)).toBe(125); // plus the computer sound
   });
 
   it("says it per hour and per 8 hour day", () => {
@@ -55,11 +56,11 @@ describe("all day setup", () => {
     expect(loadSetup(memStorage({ "marz.recorder.setup.0.1920x1080": on }), M).allDay).toBe(true);
   });
 
-  it("sends no camera, computer sound, key log or checklist", () => {
+  it("sends no camera, key log or checklist, but keeps the computer sound", () => {
     const s = { ...defaultSetup(M), allDay: true, cameraOn: true, cameraId: "cam", systemAudio: true, logKeys: true, checklist: "Intro\nDemo", micId: "mic" };
     const o = recordOptions(s, M);
     expect(o.allDay).toBe(true);
-    expect([o.cameraId, o.systemAudio, o.logKeys, o.checklist]).toEqual([null, false, false, []]);
+    expect([o.cameraId, o.systemAudio, o.logKeys, o.checklist]).toEqual([null, true, false, []]);
     expect(o.micId).toBe("mic");
     const normal = recordOptions({ ...s, allDay: false }, M);
     expect([normal.cameraId, normal.systemAudio, normal.logKeys, normal.checklist.length]).toEqual(["cam", true, true, 2]);

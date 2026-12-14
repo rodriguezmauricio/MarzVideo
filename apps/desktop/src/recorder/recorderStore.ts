@@ -225,7 +225,7 @@ export function recordOptions(s: Setup, m: Monitor): RecordOptions {
     region: { x: Math.round(s.region.x), y: Math.round(s.region.y), w: Math.round(s.region.w), h: Math.round(s.region.h) },
     micId: s.micId,
     // "All day" records the screen and the voice only (Rust drops the rest too).
-    systemAudio: s.systemAudio && !s.allDay,
+    systemAudio: s.systemAudio,
     cameraId: s.cameraOn && !s.allDay ? s.cameraId : null,
     cursorHidden: s.cursorHidden,
     presets: [...s.presets]

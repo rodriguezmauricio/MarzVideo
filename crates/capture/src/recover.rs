@@ -68,7 +68,10 @@ pub fn recover(dir: &Path, ffprobe: &Path) -> Result<RecoverReport, CaptureError
     // An "All day" part gets the same voice squeeze a closed part gets. Best effort: if it fails,
     // the project still names the WAV and plays.
     let mic_squeezed = meta.all_day.then(|| {
-        crate::ffmpeg::find_ffmpeg().is_ok_and(|ff| matches!(crate::squeeze::squeeze_mic(dir, &ff, ffprobe), Ok(crate::squeeze::Squeezed::Done)))
+        crate::ffmpeg::find_ffmpeg().is_ok_and(|ff| {
+            let _ = crate::squeeze::squeeze_system(dir, &ff, ffprobe);
+            matches!(crate::squeeze::squeeze_mic(dir, &ff, ffprobe), Ok(crate::squeeze::Squeezed::Done))
+        })
     });
     Ok(RecoverReport { duration_us, mic_squeezed })
 }
