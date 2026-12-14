@@ -1,7 +1,7 @@
 //! "All day": one recording made of parts. Each part is a normal take (`Session` with
 //! `all_day: true`, its own folder, clock and crash marker); every `part_secs` the runner stops the
 //! part and starts the next one (the gap is the warm-up, under a second). A closed part gets its
-//! voice squeezed to Opus on a background thread (`crate::squeeze`).
+//! voice and computer sound squeezed to Opus on a background thread (`crate::squeeze`).
 //!
 //! While the front window hits a never-record rule (`crate::privacy`) the part pauses by itself and
 //! resumes when that window leaves the front, unless the person paused by hand. The runner stops
@@ -50,7 +50,7 @@ pub struct AllDayReport {
     pub parts: Vec<PathBuf>,
     /// The last part's own report (None when it could not be finished).
     pub last: Option<StopReport>,
-    /// Parts whose voice stayed WAV (the squeeze failed; they still play).
+    /// Parts whose voice or computer sound stayed WAV (the squeeze failed; they still play).
     pub not_squeezed: Vec<PathBuf>,
 }
 
@@ -106,7 +106,7 @@ impl Inner {
         Ok(s)
     }
 
-    /// Close a part: count its time, keep its folder, squeeze its voice on a thread.
+    /// Close a part: count its time, keep its folder, squeeze its audio on a thread.
     fn close_part(&self, s: Session, squeeze_now: bool) -> Result<StopReport, CaptureError> {
         let dir = s.dir().to_path_buf();
         lock(&self.parts).push(dir.clone());
@@ -116,7 +116,7 @@ impl Inner {
         }
         let squeeze = move || {
             let ok = match (crate::ffmpeg::find_ffmpeg(), crate::ffmpeg::find_ffprobe()) {
-                (Ok(ff), Ok(fp)) => crate::squeeze::squeeze_mic(&dir, &ff, &fp).is_ok(),
+                (Ok(ff), Ok(fp)) => crate::squeeze::squeeze_all(&dir, &ff, &fp),
                 _ => false,
             };
             (!ok).then_some(dir)
@@ -321,7 +321,7 @@ impl AllDay {
         self.inner.with_current(f)
     }
 
-    /// Stop: close the running part, wait for every voice squeeze, list the parts.
+    /// Stop: close the running part, wait for every audio squeeze, list the parts.
     pub fn stop(mut self) -> Result<AllDayReport, CaptureError> {
         self.inner.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {

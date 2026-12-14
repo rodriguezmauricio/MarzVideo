@@ -5,7 +5,8 @@
 //! The same loop records the computer's sound (`start_system`): WASAPI loopback on the default
 //! output device, 48 kHz stereo s16, into `system.wav`. Loopback sends nothing while nothing
 //! plays, so that file starts at the recording's t0 and every quiet stretch is padded from the
-//! clock; its offset is always 0.
+//! clock; its offset is always 0. It follows the default output device: a switch (headphones,
+//! Bluetooth) or a lost device reopens loopback on the new default, the gap padded with silence.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 
-use wasapi::{initialize_mta, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+use wasapi::{initialize_mta, AudioCaptureClient, AudioClient, DeviceEnumerator, Direction, Handle, SampleType, StreamMode, WaveFormat};
 
 use super::qpc::qpc_hns;
 use super::{rec_hns, SharedClock, Warnings};
@@ -34,7 +35,16 @@ const LEVEL_EVERY_HNS: i64 = 500_000; // 50 ms
 const WAIT_MS: u32 = 100;
 
 pub const MIC_LOST: &str = "Microphone disconnected. Recording continues without sound.";
-pub const SYSTEM_LOST: &str = "Computer sound stopped (the output device changed). Recording continues without it.";
+pub const SYSTEM_LOST: &str = "Computer sound lost (no output device). Reconnecting; the gap stays silent.";
+/// How often the computer-sound loop checks which output device is the default.
+const DEFAULT_CHECK_HNS: i64 = 10_000_000; // 1 s
+/// How often it tries to reopen loopback after the device went away.
+const RECONNECT_EVERY_HNS: i64 = 10_000_000; // 1 s
+
+/// Sentence once the computer sound is recording again, on `device`.
+pub fn system_back(device: &str) -> String {
+    if device.is_empty() { "Computer sound recording again.".to_string() } else { format!("Computer sound now from {device}.") }
+}
 
 /// What a capture thread records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +300,49 @@ impl MeterHandle {
     }
 }
 
+/// An open WASAPI capture stream and the device it reads.
+struct Opened {
+    name: String,
+    /// Endpoint id, to notice when the default output device changes.
+    id: String,
+    client: AudioClient,
+    ev: Handle,
+    cap: AudioCaptureClient,
+}
+
+/// Open `source` in shared event mode at 48 kHz s16 and start it. COM must be up on this thread.
+fn open_device(source: &Source) -> Result<Opened, CaptureError> {
+    let what_dev = if *source == Source::System { "computer sound" } else { "microphone" };
+    let dev_err = |what: &str, e: wasapi::WasapiError| CaptureError::Device(format!("{what_dev} {what}: {e}"));
+    let channels = source.channels();
+    let en = DeviceEnumerator::new().map_err(|e| dev_err("enumeration failed", e))?;
+    let dev = match source {
+        Source::Mic(Some(id)) => en.get_device(id),
+        Source::Mic(None) => en.get_default_device(Direction::Capture),
+        Source::System => en.get_default_device(Direction::Render),
+    }
+    .map_err(|e| dev_err("not found", e))?;
+    let name = dev.get_friendlyname().unwrap_or_default();
+    let id = dev.get_id().unwrap_or_default();
+    let mut client = dev.get_iaudioclient().map_err(|e| dev_err("could not open", e))?;
+    let fmt = WaveFormat::new(BITS as usize, BITS as usize, SampleType::Int, RATE as usize, channels as usize, None);
+    let (_def, min) = client.get_device_period().map_err(|e| dev_err("period", e))?;
+    // A render device opened for capture is loopback (shared mode only).
+    let buffer = if *source == Source::System { LOOPBACK_BUFFER_HNS.max(min) } else { min };
+    client
+        .initialize_client(&fmt, Direction::Capture, StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: buffer }, None)
+        .map_err(|e| dev_err("could not start", e))?;
+    let ev = client.set_get_eventhandle().map_err(|e| dev_err("event", e))?;
+    let cap = client.get_audiocaptureclient().map_err(|e| dev_err("capture client", e))?;
+    client.start_stream().map_err(|e| dev_err("could not start", e))?;
+    Ok(Opened { name, id, client, ev, cap })
+}
+
+/// The current default output device's endpoint id, if Windows has one.
+fn default_render_id() -> Option<String> {
+    DeviceEnumerator::new().ok()?.get_default_device(Direction::Render).ok()?.get_id().ok()
+}
+
 enum LoopError {
     Device,
     Io(io::Error),
@@ -302,51 +355,50 @@ fn mic_thread<W: Write>(
     stop: Arc<AtomicBool>,
     ready: mpsc::Sender<Result<String, CaptureError>>,
 ) -> Result<MicOutput<W>, CaptureError> {
-    let what_dev = if source == Source::System { "computer sound" } else { "microphone" };
-    let dev_err = |what: &str, e: wasapi::WasapiError| CaptureError::Device(format!("{what_dev} {what}: {e}"));
     let channels = source.channels();
     let bytes_per_frame = u64::from(channels * BITS / 8);
-    let setup = || -> Result<_, CaptureError> {
-        let _ = initialize_mta();
-        let en = DeviceEnumerator::new().map_err(|e| dev_err("enumeration failed", e))?;
-        let dev = match &source {
-            Source::Mic(Some(id)) => en.get_device(id),
-            Source::Mic(None) => en.get_default_device(Direction::Capture),
-            Source::System => en.get_default_device(Direction::Render),
-        }
-        .map_err(|e| dev_err("not found", e))?;
-        let name = dev.get_friendlyname().unwrap_or_default();
-        let mut client = dev.get_iaudioclient().map_err(|e| dev_err("could not open", e))?;
-        let fmt = WaveFormat::new(BITS as usize, BITS as usize, SampleType::Int, RATE as usize, channels as usize, None);
-        let (_def, min) = client.get_device_period().map_err(|e| dev_err("period", e))?;
-        // A render device opened for capture is loopback (shared mode only).
-        let buffer = if source == Source::System { LOOPBACK_BUFFER_HNS.max(min) } else { min };
-        client
-            .initialize_client(&fmt, Direction::Capture, StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: buffer }, None)
-            .map_err(|e| dev_err("could not start", e))?;
-        let ev = client.set_get_eventhandle().map_err(|e| dev_err("event", e))?;
-        let cap = client.get_audiocaptureclient().map_err(|e| dev_err("capture client", e))?;
-        client.start_stream().map_err(|e| dev_err("could not start", e))?;
-        Ok((name, client, ev, cap))
-    };
-    let (name, client, ev, cap) = match setup() {
+    let _ = initialize_mta();
+    let mut opened = match open_device(&source) {
         Ok(v) => v,
         Err(e) => {
             let _ = ready.send(Err(CaptureError::Device(e.to_string())));
             return Err(e);
         }
     };
-    let _ = ready.send(Ok(name));
+    let _ = ready.send(Ok(opened.name.clone()));
 
     let mut timeline = if source == Source::System { MicTimeline::from_zero(RATE) } else { MicTimeline::new(RATE) };
     let mut q: VecDeque<u8> = VecDeque::with_capacity(RATE as usize * 2);
     let mut peak = 0f32;
     let mut last_level = qpc_hns();
     let mut result = Ok(());
+    // The computer's sound follows the default output device: when it changes (headphones,
+    // Bluetooth, a monitor's speakers) or the device goes away, the loop reopens loopback on the
+    // new default and the timeline pads the gap with silence. Only the mic ends on a loss.
+    let mut reconnecting = false;
+    let mut next_check = qpc_hns() + DEFAULT_CHECK_HNS;
     while !stop.load(Ordering::SeqCst) {
-        let _ = ev.wait_for_event(WAIT_MS); // a timeout still polls, so a lost device is noticed
+        if reconnecting {
+            thread::sleep(std::time::Duration::from_millis(u64::from(WAIT_MS)));
+            let now = qpc_hns();
+            if now < next_check {
+                continue;
+            }
+            next_check = now + RECONNECT_EVERY_HNS;
+            if let Ok(o) = open_device(&source) {
+                let _ = opened.client.stop_stream();
+                opened = o;
+                reconnecting = false;
+                shared.lost.store(false, Ordering::SeqCst);
+                let _ = shared.warn.send(system_back(&opened.name));
+                next_check = qpc_hns() + DEFAULT_CHECK_HNS;
+            }
+            continue;
+        }
+        let _ = opened.ev.wait_for_event(WAIT_MS); // a timeout still polls, so a lost device is noticed
+        let cap = &opened.cap;
         let drained = (|| -> Result<(), LoopError> {
-            if shared.simulate_loss.load(Ordering::SeqCst) {
+            if shared.simulate_loss.swap(false, Ordering::SeqCst) {
                 return Err(LoopError::Device);
             }
             loop {
@@ -390,13 +442,35 @@ fn mic_thread<W: Write>(
             peak = 0.0;
             last_level = now;
         }
+        // Loopback keeps reading the old device after Windows switches the default one, and
+        // then records silence with no error. Look every second and move to the new default.
+        let moved = source == Source::System && now >= next_check && {
+            next_check = now + DEFAULT_CHECK_HNS;
+            default_render_id().is_some_and(|id| id != opened.id)
+        };
         match drained {
+            Ok(()) if moved => {
+                if let Ok(o) = open_device(&source) {
+                    let _ = opened.client.stop_stream();
+                    opened = o;
+                    let _ = shared.warn.send(system_back(&opened.name));
+                }
+            }
             Ok(()) => {}
+            Err(LoopError::Device) if source == Source::System => {
+                if !stop.load(Ordering::SeqCst) {
+                    shared.lost.store(true, Ordering::SeqCst);
+                    shared.level.store(0f32.to_bits(), Ordering::Relaxed);
+                    let _ = shared.warn.send(SYSTEM_LOST.to_string());
+                    reconnecting = true;
+                    next_check = qpc_hns() + RECONNECT_EVERY_HNS;
+                }
+            }
             Err(LoopError::Device) => {
                 if !stop.load(Ordering::SeqCst) {
                     shared.lost.store(true, Ordering::SeqCst);
                     shared.level.store(0f32.to_bits(), Ordering::Relaxed);
-                    let _ = shared.warn.send(if source == Source::System { SYSTEM_LOST } else { MIC_LOST }.to_string());
+                    let _ = shared.warn.send(MIC_LOST.to_string());
                 }
                 break;
             }
@@ -406,7 +480,7 @@ fn mic_thread<W: Write>(
             }
         }
     }
-    let _ = client.stop_stream();
+    let _ = opened.client.stop_stream();
     result.map(|()| MicOutput { wav, timeline })
 }
 

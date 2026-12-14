@@ -7,6 +7,9 @@
 export const SCREEN_MB_PER_HOUR = 75;
 /** His voice per hour as Opus 48 kbps mono (measured: 21 MB while talking, 16 MB in a quiet room). */
 export const VOICE_MB_PER_HOUR = 21;
+/** Computer sound per hour as Opus 64 kbps stereo, the most it can take (sound playing all hour).
+ *  Not measured: quiet stretches cost almost nothing (VBR), so a real day is usually less. */
+export const SYSTEM_MB_PER_HOUR = 29;
 /** The box every "All day" picture fits in (crates/capture/src/ffmpeg.rs `ALL_DAY_MAX`). */
 export const ALL_DAY_MAX = { width: 1280, height: 720 };
 
@@ -17,17 +20,17 @@ export function allDaySize(w: number, h: number): { width: number; height: numbe
   return { width: even(w * k), height: even(h * k) };
 }
 
-/** Megabytes per hour for a capture of `w` x `h`, with or without the mic. The screen part scales
- *  with the recorded pixels (a small region is cheaper), never under 10 MB. */
-export function allDayMbPerHour(w: number, h: number, mic: boolean): number {
+/** Megabytes per hour for a capture of `w` x `h`, with or without the mic and the computer sound.
+ *  The screen part scales with the recorded pixels (a small region is cheaper), never under 10 MB. */
+export function allDayMbPerHour(w: number, h: number, mic: boolean, system = false): number {
   const out = allDaySize(w, h);
   const screen = Math.max(10, (SCREEN_MB_PER_HOUR * out.width * out.height) / (ALL_DAY_MAX.width * ALL_DAY_MAX.height));
-  return Math.round(screen + (mic ? VOICE_MB_PER_HOUR : 0));
+  return Math.round(screen + (mic ? VOICE_MB_PER_HOUR : 0) + (system ? SYSTEM_MB_PER_HOUR : 0));
 }
 
 /** "About 96 MB per hour, 0.8 GB per 8 hours". */
-export function allDaySizeLine(w: number, h: number, mic: boolean): string {
-  const mb = allDayMbPerHour(w, h, mic);
+export function allDaySizeLine(w: number, h: number, mic: boolean, system = false): string {
+  const mb = allDayMbPerHour(w, h, mic, system);
   const day = (mb * 8) / 1000;
   const dayText = day < 1 ? day.toFixed(1) : day.toFixed(1).replace(/\.0$/, "");
   return `About ${mb} MB per hour, ${dayText} GB per 8 hours`;

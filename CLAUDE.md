@@ -198,6 +198,9 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   `privacy.rs`, `squeeze.rs`, `win/all_day.rs`, `win/foreground.rs`, `apps/desktop/src/recorder/allDay.ts`,
   `apps/desktop/src/settings/NeverRecordRows.tsx`. CLI: `marz-capture record <folder> --all-day [--part-secs N]`.
   Checked on Windows: CLI parts, auto pause, crash and recover, Whisper on Opus, the app (see the plan). Not checked: a full day.
+  Since 2026-12-14 the computer sound works in "All day" too (it was switched off by design and he lost it):
+  `system.opus` per closed part (stereo 64 kbps), and the loopback follows the default output device (checks every
+  second, reopens on a switch or after a loss, gap padded with silence, a sentence on the bar each time). Not run on Windows yet.
 - **Done (merged 2026-12-01, not checked by hand yet):** Hide all while recording (design
   `docs/superpowers/specs/2026-11-30-hide-all-design.md`, plan `docs/superpowers/plans/2026-11-30-hide-all.md`).
   "Hide all" on the recording bar or Ctrl+Shift+A (rebindable, `hideAll`, Windows hotkey id 22, 22 actions) hides the rec border,

@@ -221,13 +221,13 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
             type="button"
             className="rb-cursor"
             role="switch"
-            aria-checked={s.systemAudio && !s.allDay}
-            disabled={phase !== "setup" || s.allDay}
+            aria-checked={s.systemAudio}
+            disabled={phase !== "setup"}
             onClick={() => s.update({ systemAudio: !s.systemAudio })}
           >
             <Icon name="speaker" size={16} />
             Computer sound
-            <i className={`rtg${s.systemAudio && !s.allDay ? " on" : ""}`}>
+            <i className={`rtg${s.systemAudio ? " on" : ""}`}>
               <i />
             </i>
           </button>
@@ -309,7 +309,7 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
         </button>
         {s.allDay && (
           <div className="rb-chip rb-size" role="status">
-            {allDaySizeLine(size.width, size.height, mics.length > 0)}
+            {allDaySizeLine(size.width, size.height, mics.length > 0, s.systemAudio)}
           </div>
         )}
       </div>

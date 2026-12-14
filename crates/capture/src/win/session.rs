@@ -78,8 +78,9 @@ pub struct RecordOptions {
     /// FFmpeg encoder name; None probes (nvenc, amf, qsv, then libx264).
     pub encoder: Option<String>,
     /// "All day": the screen at `ffmpeg::ALL_DAY_FPS` scaled to fit 1280 x 720 (`all_day_screen_args`),
-    /// no camera, no computer sound, no key log (`fps`, `camera_id`, `system_audio` and `log_keys`
-    /// are ignored). The marker says so, so recovery squeezes the mic. `all_day::AllDay` rolls parts.
+    /// no camera, no key log (`fps`, `camera_id` and `log_keys` are ignored). The computer sound is
+    /// recorded when `system_audio` is set. The marker says so, so recovery squeezes the audio.
+    /// `all_day::AllDay` rolls parts.
     pub all_day: bool,
 }
 
@@ -382,7 +383,6 @@ impl Session {
         if opts.all_day {
             opts.fps = ffmpeg::ALL_DAY_FPS;
             opts.camera_id = None;
-            opts.system_audio = false;
             opts.log_keys = false;
         }
         set_dpi_awareness();

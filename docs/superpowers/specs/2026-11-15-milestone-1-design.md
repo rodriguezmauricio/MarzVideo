@@ -79,6 +79,8 @@ MyRecording.marz/
                    "All day" parts also have a smaller screen.mp4 (fits 1280 x 720, 10 fps) than `source`, like a
                    proxy: crops scale by the media's own size. See docs/superpowers/plans/2026-11-29-all-day.md
   system.wav       optional (2026-11-18): the computer's sound, 48 kHz stereo PCM, starts at t0
+  system.opus      instead of system.wav in a closed "All day" part (2026-12-14): Ogg Opus, stereo, 64 kbps,
+                   same timing. `tracks.system.file` names whichever the take has; readers use that field.
   camera.mp4       optional (2026-11-18): the webcam, fragmented MP4, H.264, 30 fps constant
   proxies/         optional (2026-11-19): 720p copies of screen.mp4 and camera.mp4, used when the raw files are removed
   archive.json     optional (2026-11-19): archive manifest (path, size, SHA-256 per file), proxies, removed raw files;
