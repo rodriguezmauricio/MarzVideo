@@ -11,7 +11,7 @@ import { withMedia } from "../storage/withMedia";
 import { loadEventsOrEmpty } from "./loadEvents";
 import { readCaptureReport, type CaptureReport } from "../audio/captureReport";
 
-export type InspectorTab = "edit" | "transcript" | "checklist";
+export type InspectorTab = "edit" | "ai" | "transcript" | "checklist";
 
 export type Selection = { kind: "zoom" | "cut" | "word" | "layout" | "cursor" | "key" | "drawing" | "frame" | "camera"; id: string } | null;
 

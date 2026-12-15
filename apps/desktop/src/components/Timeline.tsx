@@ -367,6 +367,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
         <div className="lb" style={{ height: rows.screen }}>Screen</div>
         <div className="lb" style={{ height: MAIN_TRACK }}>Edits</div>
         <div className="lb" style={{ height: rows.mic }}>{audioControl}</div>
+        {sys && <div className="lb lb-pc" style={{ height: rows.mic }}>PC sound</div>}
       </div>
       <div ref={viewportRef} className="tl-scroll">
         <div ref={trackRef} className="tl-tracks" style={{ width: width + TAIL_PX }} {...scrub}>
@@ -416,6 +417,12 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           <div className="tk" style={{ height: rows.mic }}>
             {mic && <MicWave url={storage.fileUrl(mic.file)} offsetUs={mic.offsetUs} widthPx={x(D)} pps={pps} rowH={rows.mic} />}
           </div>
+          {sys && (
+            // The computer's sound under the mic, so a silence cut over game or video sound is easy to see.
+            <div className="tk tk-pc" style={{ height: rows.mic }} data-testid="main-pc-track">
+              <MicWave url={storage.fileUrl(sys.file)} offsetUs={sys.offsetUs} widthPx={x(D)} pps={pps} rowH={rows.mic} />
+            </div>
+          )}
           {cutEls}
           {partEls}
           <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>

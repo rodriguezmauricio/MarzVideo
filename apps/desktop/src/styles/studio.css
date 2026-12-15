@@ -1,0 +1,163 @@
+/* Studio look for the editor (his pick 2026-12-15: direction A "Studio" with C's review queue).
+   Spec: docs/design/studio/STUDIO.md. Loaded last; overrides the Editorial Brutalism editor rules
+   only inside the editor (.app). Colours only through the --st-* tokens in tokens.css. */
+
+.app {
+  --ink: var(--st-ground);
+  --paper: var(--st-text);
+  --faint: var(--st-mute);
+  --line: var(--st-line);
+  --wave: var(--st-text);
+  --thumb-line: var(--st-line2);
+  background: var(--st-ground);
+  font: 400 13px/1.35 var(--font-display);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.app .grid-lines, .app .timecode { display: none; }
+
+/* top strip */
+.app .strip { height: 48px; border-bottom: 1px solid var(--st-line); padding: 0 16px; }
+.app .proj { font-weight: 600; }
+.app .back { color: var(--st-mute); text-decoration: none; }
+.app :is(.btn-line, .export, .export-empty) { height: 32px; border-radius: var(--r); font-weight: 500; }
+.app .btn-line { border-color: var(--st-line2); }
+.app .save i { border-radius: var(--r-pill); }
+.app .warn { height: 32px; background: var(--st-raise); color: var(--st-text); border-bottom: 1px solid var(--st-line); padding: 0 16px; }
+.app .warn .ask { color: var(--st-text); }
+
+/* main: preview on the left, the side panel on the right */
+.app .playline { left: 24px; top: auto; bottom: 10px; color: var(--st-mute); font-family: var(--font-mono); font-size: 11px; }
+.app .pv-wrap { left: 32px; top: 24px; right: 412px; bottom: 34px; display: grid; place-items: center; }
+.app.expanded .pv-wrap { left: 32px; top: 16px; width: auto; right: 412px; height: auto; bottom: 30px; }
+.app .pv-frame { border: 0; border-radius: var(--r-sm); }
+.app .pv-cap { color: var(--st-mute); text-align: center; }
+
+/* side panel: dark, full height, sentence case */
+.app .insp {
+  right: 0; width: 380px; padding: 0 20px; border-left: 1px solid var(--st-line);
+  --paper: var(--st-panel); --ink: var(--st-text); --faint-on-paper: var(--st-mute);
+  --line-on-paper: var(--st-line); --accent-on-paper: var(--accent);
+  background: var(--st-panel); color: var(--st-text);
+}
+.app .insp :is(.irow, .cells, .cell, .toggles, .insp-ai, .insp-audio, .insp-cam, .lay-row, .lay-grid, .cell-wide, .ep-burn, .word-input) { border-color: var(--st-line); }
+.app .insp-title { font-size: 22px; line-height: 1.1; letter-spacing: -0.01em; font-weight: 600; margin-top: 16px; }
+.app.expanded .insp-title { font-size: 20px; }
+.app .insp-sec { font-family: var(--font-display); font-size: 13px; font-weight: 600; text-transform: none; color: var(--st-text); padding: 16px 0 8px; }
+.app .insp-sub, .app .insp-note, .app .insp-last, .app .direct-label { color: var(--st-mute); font-size: 12px; }
+.app .irow { min-height: 44px; }
+.app .cell .k { font-size: 12px; }
+.app .cell input { font-size: 24px; font-weight: 600; }
+.app .seg { border: 0; background: var(--st-ground); border-radius: var(--r); padding: 3px; gap: 2px; }
+.app .seg button { border-radius: var(--r-sm); color: var(--st-mute); padding: 5px 10px; }
+.app .seg button.on { background: var(--st-raise); color: var(--st-text); }
+.app .fb { height: 36px; border-radius: var(--r); }
+.app .fb-line { border-color: var(--st-line2); }
+.app .tg, .app .insp .tg { border-radius: var(--r-pill); border-color: var(--st-line2); }
+.app .tg i, .app .insp .tg i { border-radius: var(--r-pill); background: var(--st-mute); }
+.app .tg.on, .app .insp .tg.on { background: var(--accent); border-color: var(--accent); }
+.app .tg.on i, .app .insp .tg.on i { background: var(--accent-ink); }
+.app .badge { border-radius: var(--r-sm); }
+.app .direct-notes { background: var(--st-ground); border-color: var(--st-line2); border-radius: var(--r); font-size: 13px; color: var(--st-text); }
+.app .direct-starters { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+.app .direct-starters .fb { width: auto; height: 28px; padding: 0 10px; border-radius: var(--r-pill); font-size: 12px; color: var(--st-mute); font-weight: 400; }
+.app .pace, .app .pace-val { color: var(--st-mute); }
+
+/* inspector tabs */
+.app .insp :is(.tabs, .itabs) { margin-top: 0; }
+
+/* toolbar: one quiet row */
+.app .timeline-tools { height: 44px; background: var(--st-panel); border-top: 1px solid var(--st-line); padding: 0 8px; gap: 2px; align-items: center; }
+.app .tool-button { flex: 0 0 auto; height: 32px; border-right: 0; border-radius: var(--r); padding: 0 10px; color: var(--st-text); }
+.app .tool-button .hk { color: var(--st-faint); font-family: var(--font-mono); font-size: 10px; }
+.app .tool-button.on { background: var(--accent); color: var(--accent-ink); }
+.app .tool-button:not(:disabled):hover { background: var(--st-raise); color: var(--st-text); }
+.app .tool-button.on:hover { background: var(--accent); color: var(--accent-ink); }
+
+/* timeline */
+.app .tl { border-top: 1px solid var(--st-line); background: var(--st-panel); }
+.app .tl-head { padding: 0 16px; }
+.app .bx { border-radius: var(--r-sm); border-color: var(--st-line2); }
+.app .lb { padding-left: 16px; color: var(--st-mute); }
+.app .tick-major { background: var(--st-line2); }
+.app .tick-minor { background: var(--st-line); }
+.app .tick-lbl { font-family: var(--font-mono); color: var(--st-faint); }
+.app .thumb { border-radius: var(--r-sm); }
+.app .blk { border-radius: var(--r-sm); }
+.app .cutband { background: var(--st-cut-bg); border-color: var(--st-cut-line); }
+.app .cutcap { border-radius: var(--r-sm) var(--r-sm) 0 0; }
+.app .ph, .app .ph i { background: var(--accent-on-ink); }
+.app .tl-foot { padding: 0 16px; color: var(--st-mute); }
+.app .pv-cut {
+  /* design-check-ignore: a calm cut tint replaces the hatching in the Studio look */
+  background: var(--st-cut-bg); outline-color: var(--st-cut-line);
+}
+
+/* side panel tabs: underline, no boxes */
+.app .insp-tabs { height: 44px; border: 0; border-bottom: 1px solid var(--st-line); margin: 0 -20px; padding: 0 12px; gap: 4px; }
+.app .insp-tabs button { flex: 0 0 auto; padding: 0 10px; gap: 6px; color: var(--st-mute); font-weight: 500; border-bottom: 2px solid transparent; }
+.app .insp-tabs button + button { border-left: 0; }
+.app .insp-tabs button.on { background: transparent; color: var(--st-text); border-bottom-color: var(--accent-on-ink); }
+.app .insp-tabs button:not(.on):hover { color: var(--st-text); }
+.app .insp-tabs .tab-key { margin-left: 2px; font-family: var(--font-mono); font-size: 10px; color: var(--st-faint); }
+.app .insp-tabs button.on .tab-key { color: var(--st-mute); }
+.app .insp-tabs.n4 .tab-key { display: none; }
+.app .insp-body { margin-top: 0; }
+
+/* fields read in the display face */
+.app .insp :is(input[type="text"], input:not([type]), select) { font-family: var(--font-display); font-size: 13px; text-transform: none; letter-spacing: 0; }
+.app .insp .cell input { font-size: 24px; }
+
+/* main action */
+.app .fb-solid { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.app .fb-solid .fb-key { color: var(--accent-ink); opacity: .7; font-family: var(--font-mono); font-size: 10px; }
+.app .fb-solid:disabled { background: var(--st-raise); color: var(--st-mute); }
+
+/* review queue: one AI cut at a time */
+.app .rq { margin-top: 16px; }
+.app .rq-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 8px; }
+.app .rq-count { font-weight: 600; }
+.app .rq-sum { color: var(--st-mute); font-size: 12px; }
+.app .rq-card { background: var(--st-raise); border-radius: var(--r); padding: 14px; border-left: 3px solid var(--st-cut-line); }
+.app .rq-card.rq-kept { border-left-color: var(--st-line2); }
+.app .rq-what { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.app .rq-what b { font-size: 16px; font-weight: 600; }
+.app .rq-time { font-family: var(--font-mono); font-size: 11px; color: var(--st-mute); }
+.app .rq-why { margin: 6px 0 12px; color: var(--st-text); line-height: 1.45; }
+.app .rq-play { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--r-pill); background: var(--st-ground); color: var(--st-text); font-weight: 500; }
+.app .rq-play:hover { background: var(--st-panel); }
+.app .rq-decide { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.app .rq-btn { height: 38px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--r); border: 1px solid var(--st-line2); color: var(--st-text); font-weight: 500; }
+.app .rq-btn.on { background: var(--st-text); color: var(--st-ground); border-color: var(--st-text); }
+.app .rq-btn.rq-cut.on { background: var(--st-cut-bg); color: var(--st-cut-text); border-color: var(--st-cut-line); }
+.app .rq-nav { display: flex; justify-content: space-between; margin-top: 6px; }
+.app .rq-step { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px; color: var(--st-mute); }
+.app .rq-step:not(:disabled):hover { color: var(--st-text); }
+.app .rq-step:disabled { opacity: .35; }
+
+/* strip buttons: quiet until hovered */
+.app .strip .btn-line { border-color: transparent; background: var(--st-raise); }
+.app .strip .btn-line:hover { background: var(--st-line2); }
+
+/* top strip: Record more and Vertical preview as quiet soft buttons */
+.app .strip-vert { height: 32px; border-radius: var(--r); border-color: transparent; background: var(--st-raise); color: var(--st-text); }
+.app .strip-vert:hover { background: var(--st-line2); }
+.app .strip-vert .hk { color: var(--st-faint); font-family: var(--font-mono); font-size: 10px; }
+.app .strip-vert.on { background: var(--accent); color: var(--accent-ink); }
+
+/* timeline blocks: soft fills, the accent only for zooms */
+.app :is(.blk-lay, .blk-cur, .blk-key, .blk-frame) { background: var(--st-raise); color: var(--st-text); }
+.app .blk-draw { background: var(--st-raise); color: var(--st-text); border-color: var(--st-line2); }
+.app .blk-draw .g, .app :is(.blk-lay, .blk-cur, .blk-key, .blk-frame) .g { background: var(--st-mute); }
+.app .blk { font-size: 11px; }
+.app .cutcap { background: var(--st-cut-bg); color: var(--st-cut-text); border-bottom: 2px solid var(--st-cut-line); }
+.app .bx-lanes { border-color: var(--st-line2); color: var(--st-text); }
+.app .tl .ai-review-compare { border-color: var(--st-line2); color: var(--st-text); }
+
+/* computer sound row under the mic */
+.app .tk-pc { --wave: var(--st-pc); background: var(--st-pc-bg); }
+.app .lb-pc { color: var(--st-pc); }
+
+/* timeline: narrower labels, and the rows scroll when the PC sound row does not fit */
+.app .tl-gutter { width: 128px; }
+.app .tl-body { overflow-y: auto; align-items: flex-start; scrollbar-width: thin; scrollbar-color: var(--st-line2) transparent; }

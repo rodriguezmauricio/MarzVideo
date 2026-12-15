@@ -12,6 +12,8 @@ import { setBrief, setKind, setListen, setPace } from "../ai/aiActions";
 import { CaptionsBlock } from "../captions/CaptionsBlock";
 import { setCaptionStartAt, useCaptionFacts, wordCaptionState } from "../captions/captionActions";
 import { TranscriptPanel } from "../captions/TranscriptPanel";
+import { ReviewQueue } from "../ai/ReviewQueue";
+import { startAiPass } from "../ai/aiActions";
 import { deleteSelection, MIN_US } from "../state/actions";
 import { useEditorStore } from "../state/editorStore";
 import { Icon } from "./Icon";
@@ -508,13 +510,23 @@ function DirectBlock({ project }: { project: Project }) {
   );
 }
 
-/** AI edit block of the Project panel: how to edit, pace slider, kind toggles, last run. */
-function AiBlock({ project }: { project: Project }) {
+/** Edit with AI tab: the review queue first, then how to edit, the run button and the AI settings. */
+function AiPanel({ project }: { project: Project }) {
+  const running = useEditorStore((s) => s.ai.running);
   return (
-    <>
+    <div className="insp-scroll">
+      <h2 className="insp-title">Edit with AI</h2>
+      <ReviewQueue project={project} />
       <DirectBlock project={project} />
+      <div className="btns">
+        <button type="button" className="fb fb-solid" disabled={running} onClick={() => void startAiPass()}>
+          <Icon name="ai" size={14} />
+          {running ? "Editing..." : "Run the AI edit"}
+          <span className="fb-key">Shift+E</span>
+        </button>
+      </div>
       <AiSettingsBlock project={project} />
-    </>
+    </div>
   );
 }
 
@@ -643,7 +655,6 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
   const tab = useEditorStore((s) => s.inspectorTab);
   const setTab = useEditorStore((s) => s.setInspectorTab);
   const checklist = hasChecklist(project);
-  const tabs = words.length > 0 || checklist;
 
   const edit = zoom ? (
         <ZoomInspector zoom={zoom} title={zoomLabels(project.edits.zooms).get(zoom.id) ?? "Zoom"} durationUs={project.durationUs} />
@@ -673,26 +684,21 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
           <BackgroundBlock project={project} />
           <AudioBlock project={project} />
           {words.length > 0 && <CaptionsBlock project={project} />}
-          <AiBlock project={project} />
           {!compact && <p className="insp-note">Select a zoom or a cut on the timeline to edit it.</p>}
         </div>
       );
 
   // A tab whose content is gone (no transcript, no checklist) shows Edit.
   const shown = (tab === "transcript" && words.length === 0) || (tab === "checklist" && !checklist) ? "edit" : tab;
-  if (!tabs)
-    return (
-      <aside className="insp on-paper" aria-label="Inspector">
-        {edit}
-      </aside>
-    );
+  const nTabs = 2 + (words.length > 0 ? 1 : 0) + (checklist ? 1 : 0);
   return (
     <aside className="insp insp-tabbed on-paper" aria-label="Inspector">
       {/* Edit and Transcript tabs (DESIGN-SYSTEM.md Inspector, "Tabs"). */}
-      <div className={`insp-tabs${words.length > 0 && checklist ? " three" : ""}`} role="tablist" aria-label="Inspector view">
+      <div className={`insp-tabs n${nTabs}`} role="tablist" aria-label="Inspector view">
         {(
           [
-            ["edit", "Edit", "cursor", words.length > 0 ? "T" : "K", true],
+            ["edit", "Edit", "cursor", "", true],
+            ["ai", "AI", "ai", "I", true],
             ["transcript", "Transcript", "captions", "T", words.length > 0],
             ["checklist", "Checklist", "list", "K", checklist],
           ] as const
@@ -702,11 +708,11 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
             <button key={id} type="button" role="tab" aria-selected={shown === id} className={shown === id ? "on" : ""} data-tip={`${label} / ${key}`} onClick={() => setTab(id)}>
               <Icon name={icon} size={14} />
               {label}
-              <span className="tab-key">{key}</span>
+              {key && <span className="tab-key">{key}</span>}
             </button>
           ))}
       </div>
-      <div className="insp-body">{shown === "transcript" ? <TranscriptPanel /> : shown === "checklist" ? <ChecklistPanel /> : edit}</div>
+      <div className="insp-body">{shown === "transcript" ? <TranscriptPanel /> : shown === "checklist" ? <ChecklistPanel /> : shown === "ai" ? <AiPanel project={project} /> : edit}</div>
     </aside>
   );
 }

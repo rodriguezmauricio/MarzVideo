@@ -7,7 +7,8 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
 1. `docs/product-spec.md` — the full product vision.
 2. `docs/superpowers/specs/2026-11-15-milestone-1-design.md` — what is being built now (Milestone 1)
    and the `project.marz` format contract.
-3. `docs/design/avant-garde/DESIGN-SYSTEM.md` — the approved visual design (Editorial Brutalism). Binding. Also `tokens.css`, `icons.md`, `README.md` (screen list), and the `.dc.html` mockups (reference only). Editor, Home and Recorder screens are all M1 (Home and Recorder approved into M1 on 2026-11-17).
+3. `docs/design/studio/STUDIO.md` — the editor's look since 2026-12-15 (Studio, his pick). Binding for the editor.
+   `docs/design/avant-garde/DESIGN-SYSTEM.md` — Editorial Brutalism, still binding for Home, recorder bars and Settings. Also `tokens.css`, `icons.md`, `README.md` (screen list), and the `.dc.html` mockups (reference only). Editor, Home and Recorder screens are all M1 (Home and Recorder approved into M1 on 2026-11-17).
 
 ## Current status
 
@@ -239,6 +240,10 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   check text sharpness.
 
 ## Design rules (binding, read DESIGN-SYSTEM.md before touching any UI)
+
+**Editor (since 2026-12-15): the Studio look in `docs/design/studio/STUDIO.md` wins over the rules below**
+(rounded corners through `--r` tokens, sentence case, soft panels, no hatching). The rules below still hold
+for Home, the recorder bars and Settings, and everywhere for: tokens only, no shadows, blur, gradients or transitions.
 
 Claude drifts from the design. These rules stop that.
 

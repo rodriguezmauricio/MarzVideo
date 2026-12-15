@@ -243,6 +243,7 @@ function Editor({ dir }: { dir: string }) {
       else if (e.code === "KeyR") void recordMore();
       else if (e.code === "KeyE" && e.shiftKey) void startAiPass();
       // Captions editor (DESIGN-SYSTEM.md Inspector, "Tabs" and "Transcript panel").
+      else if (e.code === "KeyI") s.setInspectorTab(s.inspectorTab === "ai" ? "edit" : "ai");
       else if (e.code === "KeyT" && s.words.length > 0) s.setInspectorTab(s.inspectorTab === "transcript" ? "edit" : "transcript");
       else if (e.code === "KeyK") toggleChecklist();
       else if (e.code === "KeyS" && s.selection?.kind === "word") setCaptionStartAt(s.selection.id, true);
