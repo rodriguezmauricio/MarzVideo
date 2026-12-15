@@ -16,7 +16,7 @@ import {
   type AiResult,
   type Levels,
 } from "@marz/autoedit";
-import { aiEdits, checklistItems, type MarzEvent, type Project, type Transcript, type Word } from "@marz/format";
+import { aiEdits, checklistItems, isAiEdit, isEditIncluded, type MarzEvent, type Project, type Transcript, type Word } from "@marz/format";
 import { applyAiPass, coverOpenItems, touchedRanges, type History } from "@marz/timeline";
 
 export type AiStatus =
@@ -230,8 +230,8 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
     )(p)),
   );
   const after = history.current;
-  const nCuts = after.edits.cuts.filter((c) => c.origin === "ai").length;
-  const nZooms = after.edits.zooms.filter((z) => z.origin === "ai").length;
+  const nCuts = after.edits.cuts.filter((c) => isAiEdit(c) && isEditIncluded(c)).length;
+  const nZooms = after.edits.zooms.filter((z) => isAiEdit(z) && isEditIncluded(z)).length;
   onStatus({ step: "done", cuts: nCuts, zooms: nZooms, captions: words.length > 0 && settings.kinds.captions });
   return { warnings, words, applied: after !== before };
 }

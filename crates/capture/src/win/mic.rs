@@ -1,6 +1,6 @@
 //! Microphone capture with WASAPI (the spike's proven setup): shared event mode, autoconvert to
-//! 48 kHz mono s16, packet `u64QPCPosition` as the mic clock. Every packet goes through
-//! `MicTimeline`, which drops warm-up and paused audio and pads gaps with silence.
+//! 48 kHz mono s16, with packet `u64QPCPosition` as the mic clock when valid. Every packet goes
+//! through `MicTimeline`, which drops warm-up and paused audio and pads gaps with silence.
 //!
 //! The same loop records the computer's sound (`start_system`): WASAPI loopback on the default
 //! output device, 48 kHz stereo s16, into `system.wav`. Loopback sends nothing while nothing
@@ -15,12 +15,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
-use wasapi::{initialize_mta, AudioCaptureClient, AudioClient, DeviceEnumerator, Direction, Handle, SampleType, StreamMode, WaveFormat};
+use wasapi::{initialize_mta, AudioCaptureClient, AudioClient, BufferInfo, DeviceEnumerator, Direction, Handle, SampleType, StreamMode, WaveFormat};
 
 use super::qpc::qpc_hns;
 use super::{rec_hns, SharedClock, Warnings};
-use crate::mic_timeline::{MicAction, MicTimeline};
+use crate::clock::RecClock;
+use crate::mic_timeline::{MIC_DIAGNOSTICS_FILE, MicAction, MicTimeline, Padding, frames_to_us};
 use crate::CaptureError;
 
 pub const RATE: u32 = 48_000;
@@ -181,6 +183,8 @@ pub struct MicReport {
     /// Samples in the final file.
     pub frames: u64,
     pub lost: bool,
+    /// Inserted ranges in the final microphone WAV and on the recording clock.
+    pub padding: Vec<Padding>,
     /// Largest gap between the device clock and the samples written, after padding.
     pub drift_max_us: i64,
     /// The same gap at the last packet (signed).
@@ -343,6 +347,28 @@ fn default_render_id() -> Option<String> {
     DeviceEnumerator::new().ok()?.get_default_device(Direction::Render).ok()?.get_id().ok()
 }
 
+#[derive(Default)]
+struct PacketClock {
+    // Last trustworthy QPC time and frames read since that packet started.
+    anchor: Option<(i64, u64)>,
+}
+
+impl PacketClock {
+    fn timestamp(&mut self, packet: &BufferInfo, frames: usize) -> Option<i64> {
+        if !packet.flags.timestamp_error {
+            let qpc = i64::try_from(packet.timestamp).ok()?;
+            self.anchor = Some((qpc, frames as u64));
+            return Some(qpc);
+        }
+        // A bad stamp alone cannot establish a gap or an initial offset. If a valid stamp
+        // later reveals missing frames, the regular recording timeline will still pad them.
+        let (qpc, elapsed_frames) = self.anchor.as_mut()?;
+        let elapsed_hns = (u128::from(*elapsed_frames) * 10_000_000 / u128::from(RATE)) as i64;
+        *elapsed_frames += frames as u64;
+        Some(*qpc + elapsed_hns)
+    }
+}
+
 enum LoopError {
     Device,
     Io(io::Error),
@@ -368,6 +394,7 @@ fn mic_thread<W: Write>(
     let _ = ready.send(Ok(opened.name.clone()));
 
     let mut timeline = if source == Source::System { MicTimeline::from_zero(RATE) } else { MicTimeline::new(RATE) };
+    let mut packet_clock = PacketClock::default();
     let mut q: VecDeque<u8> = VecDeque::with_capacity(RATE as usize * 2);
     let mut peak = 0f32;
     let mut last_level = qpc_hns();
@@ -388,6 +415,7 @@ fn mic_thread<W: Write>(
             if let Ok(o) = open_device(&source) {
                 let _ = opened.client.stop_stream();
                 opened = o;
+                packet_clock = PacketClock::default();
                 reconnecting = false;
                 shared.lost.store(false, Ordering::SeqCst);
                 let _ = shared.warn.send(system_back(&opened.name));
@@ -421,7 +449,7 @@ fn mic_thread<W: Write>(
                         peak = peak.max(v);
                     }
                 }
-                let rec = rec_hns(&shared.clock, info.timestamp as i64);
+                let rec = packet_clock.timestamp(&info, frames).and_then(|time| rec_hns(&shared.clock, time));
                 if let MicAction::Write { silence_before } = timeline.packet(rec, frames) {
                     if let Some(first) = timeline.first_rec_us() {
                         shared.first_rec_us.store(first, Ordering::SeqCst);
@@ -453,6 +481,7 @@ fn mic_thread<W: Write>(
                 if let Ok(o) = open_device(&source) {
                     let _ = opened.client.stop_stream();
                     opened = o;
+                    packet_clock = PacketClock::default();
                     let _ = shared.warn.send(system_back(&opened.name));
                 }
             }
@@ -514,8 +543,237 @@ impl MicHandle {
             end_padded_us: (u128::from(add) * 1_000_000 / u128::from(RATE)) as i64,
             frames: data_bytes / bpf,
             lost: self.shared.lost.load(Ordering::SeqCst),
+            padding: timeline.padding(data_bytes / bpf, add, first.unwrap_or(0)),
             drift_max_us: timeline.max_drift_us(),
             drift_end_us: timeline.last_drift_us(),
         })
+    }
+}
+
+/// Save recording evidence beside a normal mic WAV. Failure must not invalidate the recording.
+pub(super) fn write_diagnostics(dir: &Path, report: &MicReport) -> io::Result<()> {
+    let doc = serde_json::json!({
+        "version": 1,
+        "sampleRate": RATE,
+        "frames": report.frames,
+        "offsetUs": report.first_rec_us.unwrap_or(0),
+        "deviceLost": report.lost,
+        "padding": report.padding,
+    });
+    let text = serde_json::to_string(&doc).map_err(io::Error::other)?;
+    crate::project::write_atomic(dir, MIC_DIAGNOSTICS_FILE, &text)
+}
+
+pub const MIC_TEST_MIN_MS: u64 = 2_000;
+pub const MIC_TEST_MAX_MS: u64 = 6_000;
+const QUIET_DBFS: f64 = -45.0;
+const NEAR_FULL_SCALE: u16 = 32_760;
+
+pub struct MicTest {
+    pub device_name: String,
+    pub wav: Vec<u8>,
+    pub duration_us: i64,
+    pub peak_dbfs: Option<f64>,
+    pub rms_dbfs: Option<f64>,
+    pub quiet: bool,
+    pub clipped_samples: usize,
+    pub device_lost: bool,
+    pub padding: Vec<Padding>,
+}
+
+/// The sample never touches disk. Large or late packets cannot grow the buffer beyond the
+/// requested duration. The capture loop still tracks the original clock and padded intervals.
+struct TestPcm {
+    wav: Vec<u8>,
+    limit: usize,
+}
+
+impl TestPcm {
+    fn new(duration_ms: u64) -> Self {
+        let header = WAV_HEADER_BYTES as usize;
+        let limit = header + (u64::from(RATE) * duration_ms / 1_000 * 2) as usize;
+        let mut wav = Vec::with_capacity(limit);
+        wav.resize(header, 0);
+        Self { wav, limit }
+    }
+}
+
+impl Write for TestPcm {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let n = data.len().min(self.limit - self.wav.len());
+        self.wav.extend_from_slice(&data[..n]);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+fn dbfs(amplitude: f64) -> Option<f64> {
+    (amplitude > 0.0).then(|| 20.0 * (amplitude / 32_768.0).log10())
+}
+
+fn test_levels(pcm: &[u8], padding: &[Padding]) -> (Option<f64>, Option<f64>, usize) {
+    let mut peak = 0u16;
+    let mut squared = 0.0;
+    let mut count = 0usize;
+    let mut clipped = 0usize;
+    let mut spans = padding.iter().peekable();
+    for (frame, sample) in pcm.as_chunks::<2>().0.iter().enumerate() {
+        let frame = frame as u64;
+        while spans.peek().is_some_and(|s| s.end_frame <= frame) { spans.next(); }
+        if spans.peek().is_some_and(|s| s.start_frame <= frame) { continue; }
+        let amplitude = i16::from_le_bytes(*sample).unsigned_abs();
+        peak = peak.max(amplitude);
+        squared += f64::from(amplitude).powi(2);
+        count += 1;
+        clipped += usize::from(amplitude >= NEAR_FULL_SCALE);
+    }
+    let rms = if count == 0 { None } else { dbfs((squared / count as f64).sqrt()) };
+    (dbfs(f64::from(peak)), rms, clipped)
+}
+
+/// Capture only the chosen microphone using the regular WASAPI and recording-clock path.
+pub fn test(device_id: Option<&str>, duration_ms: u64, cancel: &AtomicBool) -> Result<Option<MicTest>, CaptureError> {
+    if !(MIC_TEST_MIN_MS..=MIC_TEST_MAX_MS).contains(&duration_ms) {
+        return Err(CaptureError::User("The microphone test must be between two and six seconds.".into()));
+    }
+    if cancel.load(Ordering::Acquire) { return Ok(None); }
+    let (warn, _ignored) = mpsc::channel();
+    let shared = MicShared::new(super::new_clock(), warn);
+    let pcm = TestPcm::new(duration_ms);
+    let (device_name, stop, handle) = spawn(Source::Mic(device_id.map(str::to_string)), pcm, shared.clone())?;
+    let t0 = qpc_hns();
+    let begin = Instant::now();
+    *shared.clock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RecClock::new(t0));
+    let target = Duration::from_millis(duration_ms);
+    while !cancel.load(Ordering::Acquire) && !shared.lost.load(Ordering::Acquire) {
+        let remaining = target.saturating_sub(begin.elapsed());
+        if remaining.is_zero() { break; }
+        thread::sleep(remaining.min(Duration::from_millis(20)));
+    }
+    let reached_us = ((qpc_hns() - t0) / 10).clamp(0, duration_ms as i64 * 1_000);
+    stop.store(true, Ordering::SeqCst);
+    let result = handle.join().map_err(|_| CaptureError::Device("the microphone test thread panicked".into()))?;
+    if cancel.load(Ordering::Acquire) { return Ok(None); }
+    let MicOutput { wav: TestPcm { mut wav, .. }, mut timeline } = result?;
+    let file_us = (reached_us - timeline.first_rec_us().unwrap_or(0)).max(0);
+    let frames = (file_us as u64 * u64::from(RATE)) / 1_000_000;
+    let tail = timeline.finish(file_us);
+    let padding = timeline.padding(frames, tail, 0);
+    let header = WAV_HEADER_BYTES as usize;
+    let bytes = frames as usize * 2;
+    wav.resize(header + bytes, 0);
+    write_wav_header(&mut &mut wav[..header], 1, bytes as u32)?;
+    let (peak_dbfs, rms_dbfs, clipped_samples) = test_levels(&wav[header..], &padding);
+    Ok(Some(MicTest {
+        device_name,
+        wav,
+        duration_us: frames_to_us(frames, RATE),
+        peak_dbfs,
+        rms_dbfs,
+        quiet: peak_dbfs.is_none_or(|peak| peak < QUIET_DBFS),
+        clipped_samples,
+        device_lost: shared.lost.load(Ordering::Acquire),
+        padding,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::RecClock;
+
+    #[test]
+    fn test_levels_count_near_clipping_and_ignore_inserted_silence() {
+        use crate::mic_timeline::PaddingKind;
+        let pcm: Vec<_> = [i16::MIN, 0, 0, 32_759, 32_760].into_iter().flat_map(i16::to_le_bytes).collect();
+        let gaps = [Padding::from_frames(1, 3, PaddingKind::Gap, RATE, 0)];
+        let (peak, rms, clipped) = test_levels(&pcm, &gaps);
+        assert_eq!(peak, Some(0.0));
+        assert!(rms.unwrap() > -0.003);
+        assert_eq!(clipped, 2);
+        assert_eq!(test_levels(&[0; 8], &[]), (None, None, 0));
+    }
+
+    #[test]
+    fn test_wav_buffer_respects_the_requested_limit() {
+        let mut wav = TestPcm::new(MIC_TEST_MIN_MS);
+        let block = [123; 4096];
+        for _ in 0..100 { wav.write_all(&block).unwrap(); }
+        assert_eq!(wav.wav.len(), WAV_HEADER_BYTES as usize + RATE as usize * 4);
+    }
+
+    const MS: i64 = 10_000;
+    const PACKET_FRAMES: usize = RATE as usize / 100;
+    const WRITE: MicAction = MicAction::Write { silence_before: 0 };
+
+    fn packet_hns(clock: &mut PacketClock, ms: i64, bad_timestamp: bool, discontinuity: bool) -> Option<i64> {
+        let packet = BufferInfo {
+            flags: wasapi::BufferFlags { timestamp_error: bad_timestamp, data_discontinuity: discontinuity, silent: false },
+            index: 0,
+            timestamp: (ms * MS) as u64,
+        };
+        clock.timestamp(&packet, PACKET_FRAMES)
+    }
+
+    #[test]
+    fn bad_timestamps_keep_contiguous_audio_in_sync() {
+        let mut clock = PacketClock::default();
+        let mut timeline = MicTimeline::new(RATE);
+        for (ms, suspect) in [(0, false), (10, false), (40, true), (0, true), (40, false), (50, false)] {
+            let qpc = packet_hns(&mut clock, ms, suspect, false);
+            assert_eq!(timeline.packet(qpc, PACKET_FRAMES), WRITE);
+        }
+        assert_eq!(timeline.padded_us(), 0);
+        assert_eq!(timeline.last_drift_us(), 0);
+    }
+
+    #[test]
+    fn trusted_timestamps_still_reveal_missing_audio() {
+        let mut clock = PacketClock::default();
+        let mut timeline = MicTimeline::new(RATE);
+        let first = packet_hns(&mut clock, 0, false, false);
+        assert_eq!(timeline.packet(first, PACKET_FRAMES), WRITE);
+        let suspect = packet_hns(&mut clock, 500, true, true);
+        assert_eq!(timeline.packet(suspect, PACKET_FRAMES), WRITE);
+        let next = packet_hns(&mut clock, 40, false, false);
+        assert_eq!(timeline.packet(next, PACKET_FRAMES), MicAction::Write { silence_before: 960 });
+        assert_eq!(timeline.padded_us(), 20_000);
+        assert_eq!(timeline.last_drift_us(), 0);
+    }
+
+    #[test]
+    fn inferred_qpc_respects_start_and_pause_times() {
+        let mut clock = PacketClock::default();
+        let mut recording = RecClock::new(50 * MS);
+        let mut timeline = MicTimeline::new(RATE);
+        let first = packet_hns(&mut clock, 8_000, true, false).and_then(|qpc| recording.rec_hns(qpc));
+        assert_eq!(timeline.packet(first, PACKET_FRAMES), MicAction::Drop);
+        assert_eq!(timeline.first_rec_us(), None);
+        let warmup = packet_hns(&mut clock, 45, false, false).and_then(|qpc| recording.rec_hns(qpc));
+        assert_eq!(timeline.packet(warmup, PACKET_FRAMES), MicAction::Drop);
+        let live = packet_hns(&mut clock, 0, true, false).and_then(|qpc| recording.rec_hns(qpc));
+        assert_eq!(timeline.packet(live, PACKET_FRAMES), WRITE);
+        assert_eq!(timeline.first_rec_us(), Some(5_000));
+        recording.pause(60 * MS);
+        let paused = packet_hns(&mut clock, 55, true, false).and_then(|qpc| recording.rec_hns(qpc));
+        assert_eq!(timeline.packet(paused, PACKET_FRAMES), MicAction::Drop);
+        recording.resume(90 * MS);
+        let resumed = packet_hns(&mut clock, 95, false, false).and_then(|qpc| recording.rec_hns(qpc));
+        assert_eq!(timeline.packet(resumed, PACKET_FRAMES), WRITE);
+        assert_eq!(timeline.padded_us(), 0);
+    }
+
+    #[test]
+    fn loopback_lead_requires_a_trusted_timestamp() {
+        let mut clock = PacketClock::default();
+        let mut timeline = MicTimeline::from_zero(RATE);
+        let first = packet_hns(&mut clock, 7_000, true, false);
+        assert_eq!(timeline.packet(first, PACKET_FRAMES), MicAction::Drop);
+        let trusted = packet_hns(&mut clock, 1_000, false, false);
+        assert_eq!(timeline.packet(trusted, PACKET_FRAMES), MicAction::Write { silence_before: 48_000 });
+        assert_eq!(timeline.first_rec_us(), Some(0));
+        let suspect = packet_hns(&mut clock, 7_000, true, false);
+        assert_eq!(timeline.packet(suspect, PACKET_FRAMES), WRITE);
     }
 }

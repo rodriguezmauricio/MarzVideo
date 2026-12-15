@@ -11,6 +11,7 @@ use std::time::UNIX_EPOCH;
 /// The cleaned copy, relative to the project folder.
 pub const CLEAN_REL: &str = "cache/mic.clean.wav";
 const STAMP: &str = "mic.clean.json";
+const STAMP_VERSION: u32 = 2;
 /// No download needed: rumble cut below 80 Hz, FFT denoiser with noise tracking. Sample count in
 /// equals sample count out, so sync holds.
 pub const FFT_FILTER: &str = "highpass=f=80,afftdn=nr=20:nf=-50:tn=1";
@@ -47,7 +48,7 @@ pub struct MicStamp {
 pub fn stamp_of(mic: &Path, filter: &str) -> std::io::Result<Stamp> {
     let meta = std::fs::metadata(mic)?;
     let modified_ms = meta.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    Ok(Stamp { version: 1, filter: filter.to_string(), mic: MicStamp { bytes: meta.len(), modified_ms } })
+    Ok(Stamp { version: STAMP_VERSION, filter: filter.to_string(), mic: MicStamp { bytes: meta.len(), modified_ms } })
 }
 
 /// Filter to use: RNNoise when its model is in `models_dir`, else the FFT denoiser.
@@ -66,11 +67,14 @@ pub fn is_fresh(project_dir: &Path, mic: &Path, filter: &str) -> bool {
     have == want && clean_path(project_dir).is_file()
 }
 
-/// FFmpeg arguments that write the cleaned copy of `input` to `output` (mono 16-bit, 48 kHz kept).
+/// FFmpeg arguments for a 16-bit cleaned copy with the source channel layout and sample rate.
 pub fn clean_args(input: &Path, output: &Path, filter: &str) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].iter().map(|s| s.to_string()).collect();
     a.push(input.to_string_lossy().into_owned());
-    a.extend(["-af", filter, "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"].iter().map(|s| s.to_string()));
+    // Filter in floating point so transients can overshoot before reaching the limiter.
+    // Leave headroom without raising the level or delaying the cleaned track.
+    let filter = format!("aformat=sample_fmts=fltp,{filter},alimiter=limit=0.95:level=0:latency=1");
+    a.extend(["-af", &filter, "-c:a", "pcm_s16le", "-f", "wav"].iter().map(|s| s.to_string()));
     a.push(output.to_string_lossy().into_owned());
     a
 }
@@ -119,9 +123,9 @@ mod tests {
     }
 
     #[test]
-    fn args_write_mono_pcm_with_the_filter() {
+    fn args_write_pcm_with_the_filter() {
         let a = clean_args(Path::new("p/mic.wav"), Path::new("p/cache/x.wav"), FFT_FILTER).join(" ");
-        assert!(a.contains("-af highpass=f=80,afftdn=nr=20:nf=-50:tn=1 -ac 1 -c:a pcm_s16le -f wav"), "{a}");
+        assert!(a.contains("-af aformat=sample_fmts=fltp,highpass=f=80,afftdn=nr=20:nf=-50:tn=1,alimiter=limit=0.95:level=0:latency=1 -c:a pcm_s16le -f wav"), "{a}");
         assert!(a.ends_with("x.wav"), "{a}");
     }
 
@@ -144,12 +148,48 @@ mod tests {
         assert!(!is_fresh(&dir, &mic, FFT_FILTER));
         std::fs::create_dir_all(cache_dir(&dir)).unwrap();
         std::fs::write(clean_path(&dir), b"x").unwrap();
-        let s = stamp_of(&mic, FFT_FILTER).unwrap();
-        std::fs::write(cache_dir(&dir).join(STAMP), serde_json::to_string(&s).unwrap()).unwrap();
+        let mut s = stamp_of(&mic, FFT_FILTER).unwrap();
+        let current_version = s.version;
+        s.version = 1;
+        let stamp = cache_dir(&dir).join(STAMP);
+        std::fs::write(&stamp, serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!is_fresh(&dir, &mic, FFT_FILTER), "discard the old mono cache");
+        s.version = current_version;
+        std::fs::write(stamp, serde_json::to_string(&s).unwrap()).unwrap();
         assert!(is_fresh(&dir, &mic, FFT_FILTER));
         assert!(!is_fresh(&dir, &mic, RNNOISE_FILTER));
         std::fs::write(&mic, b"abcd").unwrap();
         assert!(!is_fresh(&dir, &mic, FFT_FILTER));
+    }
+
+    #[test]
+    fn keeps_stereo_and_leaves_headroom_on_loud_input() {
+        let Ok(ffmpeg) = find_ffmpeg() else { return };
+        let dir = temp_dir("stereo");
+        let mic = dir.join("mic.wav");
+        // Two different loud waveforms with no input clipping. The highpass can overshoot their edges.
+        let stereo = "aevalsrc=0.98*sgn(sin(2*PI*94*t))|0.99*sgn(sin(2*PI*81*t)):s=48000:d=3:c=stereo";
+        let status = command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", stereo, "-c:a", "pcm_s16le"])
+            .arg(&mic)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        ensure_clean(&ffmpeg, &dir, "mic.wav", None).unwrap();
+        let output = command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(clean_path(&dir))
+            .args(["-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let peak = output.stdout.chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs())
+            .max()
+            .unwrap();
+        assert!((30_000..=31_131).contains(&peak), "cleanup peak was {peak}");
+        assert_eq!(output.stdout.len(), 3 * 48_000 * 2 * 2, "three seconds of stereo");
+        assert!(output.stdout.chunks_exact(4).any(|frame| frame[..2] != frame[2..]), "distinct channels");
     }
 
     /// Real FFmpeg on a synthetic noisy take: noise drops, the tone holds, the length is unchanged,

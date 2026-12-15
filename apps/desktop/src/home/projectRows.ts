@@ -10,6 +10,7 @@ export type ProjectRow = {
   /** project.json modified time (the crash marker's for a recording that needs recovery), ms since the epoch. */
   edited_at: number;
   needs_recovery: boolean;
+  imported?: boolean;
   /** archive.json: "archived", "rawRemoved", or none. Missing from older builds. */
   storage?: "archived" | "rawRemoved" | null;
 };
@@ -49,10 +50,10 @@ export function toRows(raw: ProjectRow[], now: Date): RowView[] {
       index: String(i + 1).padStart(2, "0"),
       name: r.name,
       length: mmss(r.duration_us),
-      badge: r.storage ? BADGES[r.storage] : null,
+      badge: r.storage ? BADGES[r.storage] : r.imported ? "Imported" : null,
       meta:
         r.zooms === 0 && r.cuts === 0
-          ? `No edits yet, recorded ${ago(r.edited_at, now)}`
+          ? `No edits yet, ${r.imported ? "imported" : "recorded"} ${ago(r.edited_at, now)}`
           : `${count(r.zooms, "zoom")}, ${count(r.cuts, "cut")}, edited ${ago(r.edited_at, now)}`,
     }));
 }

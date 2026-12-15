@@ -1,10 +1,11 @@
-import type { Cut } from "@marz/format";
+import { isEditIncluded, type Cut } from "@marz/format";
 
 export type Segment = { srcStartUs: number; srcEndUs: number; outStartUs: number };
 
 /** Kept (not cut) source ranges in order, with where each starts on the output timeline. */
 export function keptSegments(durationUs: number, cuts: Cut[]): Segment[] {
   const ranges = cuts
+    .filter(isEditIncluded)
     .map((c) => ({ s: Math.max(0, c.startUs), e: Math.min(durationUs, c.endUs) }))
     .filter((r) => r.e > r.s)
     .sort((a, b) => a.s - b.s);

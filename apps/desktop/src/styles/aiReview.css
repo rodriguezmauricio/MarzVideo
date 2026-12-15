@@ -1,0 +1,49 @@
+/* Timeline review uses the editor's existing rails and token colours. */
+.tl .ai-review-compare { gap: 6px; border-color: var(--accent-on-ink); color: var(--accent-on-ink); margin-right: 12px; }
+.tl .ai-review-compare[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.tl :is(.ai-review-compare, [data-ai-review][role="button"]):focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 1px;
+}
+.tl .cutband:is([data-ai-review="excluded"], [data-ai-review="bypassed"]) {
+  background: none;
+  border-inline: 1px dashed var(--faint);
+}
+.tl :is(.cutcap, .blk-zoom):is([data-ai-review="excluded"], [data-ai-review="bypassed"]) {
+  background: var(--ink);
+  color: var(--paper);
+  border: 1px dashed var(--faint);
+}
+.tl .blk-zoom:is([data-ai-review="excluded"], [data-ai-review="bypassed"]) .g { background: var(--faint); }
+
+
+.tl .ai-review-list { position: relative; z-index: 6; }
+.tl .ai-review-list summary { gap: 6px; cursor: pointer; list-style: none; }
+.tl .ai-review-list summary::-webkit-details-marker { display: none; }
+.tl .ai-review-list[open] summary { background: var(--paper); color: var(--ink); }
+.tl .ai-review-list ul {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: 298px;
+  max-height: min(250px, 35vh);
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--ink);
+  color: var(--paper);
+  border: 1px solid var(--paper);
+}
+.tl .ai-review-list li + li { border-top: 1px solid var(--line); }
+.tl .ai-review-list li button {
+  width: 100%;
+  min-height: var(--row-h);
+  padding: 0 10px;
+  display: grid;
+  grid-template-columns: 61px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+}
+.tl .ai-review-list li button:is(:hover, :focus-visible) { background: var(--paper); color: var(--ink); }

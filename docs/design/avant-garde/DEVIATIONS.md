@@ -183,3 +183,17 @@ Checked in Edge (Playwright) at 1440 x 900 and 1280 x 720 on `samples/demo.marz`
 - **The recording bar is compact at 1440 x 900 with the mockup's two presets.** Hide all adds a labelled button; with "Cart total" and "Terminal output" the bar no longer fits 1440, so Draw and Hide cursor show icons only (the existing compact rule). On a 1280 screen a second step hides the preset names and the Zoom out label. The mockup has neither button.
 - **The setup chip line wraps on a narrow screen.** With All day on, "Start hidden" makes the line wider than 1280; the size line moves to a second row instead of running off the screen.
 - **The dot is a square.** Asked for as a "dot"; no radius is allowed, so it is a 32px square with the rec square inside.
+
+## Timeline toolbar (2026-12-10)
+
+- Editor mockups show the old vertical ledger in Main and a row above the preview in Lanes. The toolbar now sits directly above the timeline in both views. Play and Add cut lead the row. Checklist appears with existing items and opens the inspector tab. The clock and preview scale inside the freed main area. See DESIGN-SYSTEM.md, "Timeline toolbar".
+- AI review has no matching mockup. Its two controls use the existing timeline header geometry. The review list opens below its button, and comparison and exclusion leave each block visible at its original time.
+
+## Home MP4 import (11 Dec 2026)
+
+- Home and Home-Empty mockups predate Import MP4. The live hero adds the attached Import MP4 button and adjusts the empty tracks preview width so the three actions clear it at 1280 px. Import progress and recovery use the existing ruled banner treatment.
+
+## Recorder microphone test (11 Dec 2026)
+
+- The setup mockup predates microphone testing. Test mic is the first chip under the bar to preserve the existing bar width. It opens the diagnostic panel above the bar, following the same layout as the Checklist setup panel.
+- In both timeline views, the mic or file audio label opens the Audio inspector. Its review controls use existing outlined playback buttons and a timestamp picker.

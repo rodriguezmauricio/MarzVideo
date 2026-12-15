@@ -6,8 +6,8 @@ import { ChecklistPanel } from "../checklist/ChecklistPanel";
 import { CursorBlock, CursorInspector } from "./CursorPanel";
 import { KeysBlock, KeysInspector } from "./KeysPanel";
 import { useEffect, useState } from "react";
-import { aiEdits, BORDER_COLOR_NAMES, cursorKind, cursorSections, keyItems, drawingStrokes, STROKE_COLORS, strokeWidths, type Stroke, type StrokeColor, cameraBorder, cameraEdits, cameraScenes, captionEdits, LAYOUT_KINDS, PIP_CORNERS, PIP_SIZES, type BorderColor, type Corner, type Cut, type PipShape, type Project, type Scene, type Word, type Zoom } from "@marz/format";
-import { setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
+import { aiEdits, isAiEdit, isEditIncluded, BORDER_COLOR_NAMES, cursorKind, cursorSections, keyItems, drawingStrokes, STROKE_COLORS, strokeWidths, type Stroke, type StrokeColor, cameraBorder, cameraEdits, cameraScenes, captionEdits, LAYOUT_KINDS, PIP_CORNERS, PIP_SIZES, type BorderColor, type Corner, type Cut, type PipShape, type Project, type Scene, type Word, type Zoom } from "@marz/format";
+import { setAiEditIncluded, setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
 import { setBrief, setKind, setListen, setPace } from "../ai/aiActions";
 import { CaptionsBlock } from "../captions/CaptionsBlock";
 import { setCaptionStartAt, useCaptionFacts, wordCaptionState } from "../captions/captionActions";
@@ -71,6 +71,7 @@ function ZoomInspector({ zoom, title, durationUs }: { zoom: Zoom; title: string;
         <h2 className="insp-title">{title}</h2>
         <span className={`badge ${badge.cls}`}>{badge.text}</span>
       </div>
+      {isAiEdit(zoom) && <AiInclusion kind="zoom" edit={zoom} />}
       <div className="cells">
         <Cell label="Start" text={mmsst(zoom.startUs)}
           onCommit={(us) => patch({ startUs: Math.max(0, Math.min(us, zoom.endUs - MIN_US)) })} />
@@ -123,10 +124,11 @@ function CutInspector({ cut, durationUs }: { cut: Cut; durationUs: number }) {
       <div className="insp-head">
         <h2 className="insp-title">Cut</h2>
         <span className="badges">
-          {cut.origin === "ai" && <span className="badge badge-ai">AI</span>}
-          <span className="badge badge-cut">Removed</span>
+          {isAiEdit(cut) && <span className="badge badge-ai">AI</span>}
+          <span className={isEditIncluded(cut) ? "badge badge-cut" : "badge badge-manual"}>{isEditIncluded(cut) ? "Removed" : "Kept"}</span>
         </span>
       </div>
+      {isAiEdit(cut) && <AiInclusion kind="cut" edit={cut} />}
       <div className="cells">
         <Cell label="Start" text={mmsst(cut.startUs)}
           onCommit={(us) => patch({ startUs: Math.max(0, Math.min(us, cut.endUs - MIN_US)) })} />
@@ -143,13 +145,27 @@ function CutInspector({ cut, durationUs }: { cut: Cut; durationUs: number }) {
           {cut.why ? ` (${cut.why})` : ""}. Delete it and the next AI pass leaves this part alone.
         </p>
       )}
-      <p className="insp-note">The original recording is untouched. Delete the cut to bring this part back.</p>
+      {!isAiEdit(cut) && <p className="insp-note">The original recording is untouched. Delete the cut to bring this part back.</p>}
       <div className="btns">
         <button type="button" className="fb fb-line" onClick={deleteSelection}>
           <Icon name="trash" size={14} />
           Delete cut
         </button>
       </div>
+    </>
+  );
+}
+
+function AiInclusion({ kind, edit }: { kind: "cut" | "zoom"; edit: Cut | Zoom }) {
+  const apply = useEditorStore((s) => s.apply);
+  const included = isEditIncluded(edit);
+  return (
+    <>
+      <Toggle compact label={kind === "cut" ? "Include AI cut" : "Include AI zoom"} on={included}
+        onChange={(on) => apply(setAiEditIncluded(kind, edit.id, on))} />
+      <p className="insp-note">{kind === "cut"
+        ? (included ? "Playback and export skip this part." : "This part plays and exports.")
+        : (included ? "Playback and export use this zoom." : "Playback and export skip this zoom.")}</p>
     </>
   );
 }
