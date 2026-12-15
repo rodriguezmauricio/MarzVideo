@@ -12,7 +12,7 @@ import { usesCleanMic } from "@marz/format";
 import { useAppStore } from "../state/appStore";
 import { captionBlocks, captionStyle, loadCaptionFont } from "../ai/captionStyle";
 import { previewProjectFor, useEditorStore } from "../state/editorStore";
-import { audioStep, mediaTimeUs, playbackEnded, playbackTarget, sourceTimeUs, startTimeForPlay } from "../playback/clock";
+import { audioStep, mediaTimeUs, playbackEnded, playbackTarget, smoothPlayhead, sourceTimeUs, startTimeForPlay } from "../playback/clock";
 import { readFirstFrameUs } from "../playback/firstFrame";
 import { screenErrorText } from "../playback/screenError";
 import { mmsst } from "./timecode";
@@ -336,7 +336,9 @@ export function Preview() {
     if (hit) useEditorStore.getState().select({ kind: "drawing", id: hit.id });
     else if (selection?.kind === "drawing" || selection?.kind === "camera") useEditorStore.getState().select(null);
   };
-  const playheadUs = useEditorStore((s) => s.playheadUs);
+  // Only needed while paused (the bubble and stroke handles); reading it while playing re-rendered the
+  // whole preview on every frame.
+  const playheadUs = useEditorStore((s) => (s.playing ? -1 : s.playheadUs));
   const events = useEditorStore((s) => s.events);
   const camBubble = selection?.kind === "camera" && !playing && !vertical && !editingZoom ? restingBubble(project, playheadUs) : null;
   const strokeMap = editingStroke && !vertical ? frameAt(project, events, playheadUs, layoutAt(project, playheadUs, project.output).screen) : null;
@@ -383,7 +385,10 @@ export function Preview() {
       video.pause();
       camRef.current?.pause();
       if (camRef.current) camRef.current.playbackRate = 1;
-      for (const [audio] of audios()) audio.pause();
+      for (const [audio] of audios()) {
+        audio.pause();
+        audio.playbackRate = 1;
+      }
       return;
     }
 
@@ -399,7 +404,11 @@ export function Preview() {
     if (camRef.current && cam) void camRef.current.play().catch(() => {});
 
     let raf = 0;
-    const loop = () => {
+    // The playhead's own clock: the video time is read at a slightly different moment each frame, so
+    // used as is the playhead stepped unevenly (shook when zoomed in). It runs on the frame clock and is
+    // pulled gently toward the video; a jump (cut, seek, stall) moves it at once.
+    let shown: { us: number; t: number } | null = null;
+    const loop = (t: number) => {
       const srcUs = sourceTimeUs(live.current.project, Math.round(video.currentTime * 1e6), firstFrame.current);
       if (playbackEnded(live.current.segs, srcUs, video.ended)) {
         useEditorStore.getState().pause();
@@ -410,9 +419,10 @@ export function Preview() {
       const next = video.seeking ? srcUs : playbackTarget(live.current.segs, srcUs) ?? srcUs;
       if (next !== srcUs) seekMedia(next);
       for (const [audio, track] of audios()) {
-        const step = audioStep({ wantS: (next - track.offsetUs) / 1e6, currentS: audio.currentTime, paused: audio.paused, ended: audio.ended, videoPaused: video.paused });
+        const step = audioStep({ wantS: (next - track.offsetUs) / 1e6, currentS: audio.currentTime, paused: audio.paused, ended: audio.ended, videoPaused: video.paused, seeking: audio.seeking, videoWaiting: video.seeking || video.readyState < 3 });
         if (step.pause) audio.pause();
         if (step.seekS !== undefined) audio.currentTime = step.seekS;
+        if (step.rate !== undefined && audio.playbackRate !== step.rate) audio.playbackRate = step.rate;
         if (step.play) void audio.play().catch(() => {});
       }
       const cv = camRef.current;
@@ -424,7 +434,7 @@ export function Preview() {
         else cv.playbackRate = Math.abs(gap) <= CAMERA_LOCK_S ? 1 : gap > 0 ? 1.1 : 0.9;
       }
       applyGains(next);
-      useEditorStore.getState().tick(next);
+      useEditorStore.getState().tick(Math.round((shown = smoothPlayhead(shown, next, t, video.seeking || video.readyState < 3)).us));
       draw();
       raf = requestAnimationFrame(loop);
     };

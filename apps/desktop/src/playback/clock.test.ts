@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { keptSegments } from "@marz/timeline";
 import type { Project } from "@marz/format";
-import { audioStep, mediaTimeUs, nextPlaybackTime, playbackTarget, SEEK_SLACK_US, sourceTimeUs } from "./clock";
+import { audioStep, mediaTimeUs, nextPlaybackTime, playbackTarget, SEEK_SLACK_US, smoothPlayhead, sourceTimeUs } from "./clock";
 
 const D = 10_000_000;
 const cut = (id: string, startUs: number, endUs: number) => ({ id, startUs, endUs });
@@ -101,12 +101,23 @@ describe("audioStep", () => {
   });
 
   test("once the track starts it plays", () => {
-    expect(audioStep({ ...base, wantS: 0.01, currentS: 0 })).toEqual({ play: true });
+    expect(audioStep({ ...base, wantS: 0.01, currentS: 0 })).toEqual({ play: true, rate: 1 });
   });
 
-  test("drift over 40 ms seeks", () => {
-    expect(audioStep({ ...base, wantS: 2, currentS: 2.1, paused: false })).toEqual({ seekS: 2 });
-    expect(audioStep({ ...base, wantS: 2, currentS: 2.02, paused: false })).toEqual({});
+  test("a big gap seeks once; while that seek runs nothing else happens", () => {
+    expect(audioStep({ ...base, wantS: 2, currentS: 2.3, paused: false })).toEqual({ seekS: 2 });
+    expect(audioStep({ ...base, wantS: 2.05, currentS: 2, paused: false, seeking: true })).toEqual({});
+  });
+
+  test("a small gap is closed with a speed nudge, not a seek", () => {
+    expect(audioStep({ ...base, wantS: 2, currentS: 2.1, paused: false })).toEqual({ rate: 0.97 });
+    expect(audioStep({ ...base, wantS: 2.1, currentS: 2, paused: false })).toEqual({ rate: 1.03 });
+    expect(audioStep({ ...base, wantS: 2, currentS: 2.01, paused: false })).toEqual({ rate: 1 });
+  });
+
+  test("while the video waits for data the sound waits too, so it never runs ahead and loops", () => {
+    expect(audioStep({ ...base, wantS: 0.03, currentS: 0.25, paused: false, videoWaiting: true })).toEqual({ pause: true });
+    expect(audioStep({ ...base, wantS: 0.03, currentS: 0.03, videoWaiting: true })).toEqual({});
   });
 
   test("an ended track is left alone", () => {
@@ -125,5 +136,28 @@ describe("playbackTarget", () => {
   });
   test("ends after the last kept part", () => {
     expect(playbackTarget(segs, 5_000_000)).toBeNull();
+  });
+});
+
+describe("smoothPlayhead", () => {
+  test("moves evenly when the video time is read unevenly", () => {
+    // Real time 16.667 ms per frame; the video time read 4 ms early or late in turn.
+    let p = smoothPlayhead(null, 1_000_000, 0, false);
+    const steps: number[] = [];
+    for (let i = 1; i <= 120; i++) {
+      const t = i * 16.667;
+      const next = smoothPlayhead(p, 1_000_000 + t * 1000 + (i % 2 ? 4000 : -4000), t, false);
+      steps.push(next.us - p.us);
+      p = next;
+    }
+    const late = steps.slice(60);
+    expect(Math.max(...late) - Math.min(...late)).toBeLessThan(2000);
+  });
+  test("takes a jump at once", () => {
+    const p = smoothPlayhead({ us: 1_000_000, t: 0 }, 5_000_000, 16, false);
+    expect(p.us).toBe(5_000_000);
+  });
+  test("follows the video as is while it waits", () => {
+    expect(smoothPlayhead({ us: 1_000_000, t: 0 }, 1_000_000, 16, true).us).toBe(1_000_000);
   });
 });
