@@ -52,7 +52,6 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const compareAi = useEditorStore((s) => s.compareAi);
   const toggleAiComparison = useEditorStore((s) => s.toggleAiComparison);
   const previewProject = useMemo(() => previewProjectFor(project, compareAi), [project, compareAi]);
-  const playheadUs = useEditorStore((s) => s.playheadUs);
   const selection = useEditorStore((s) => s.selection);
   const seek = useEditorStore((s) => s.seek);
   const select = useEditorStore((s) => s.select);
@@ -73,7 +72,6 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const viewportRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState(800);
   const [zoomFactor, setZoomFactor] = useState(1);
-  const playing = useEditorStore((s) => s.playing);
   type Draft = Range & { kind: Kind; id: string };
   const [draft, setDraftState] = useState<Draft | null>(null);
   // Latest draft in a ref too: pointerup can arrive before React re-renders after the last pointermove.
@@ -109,13 +107,6 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const pps = width / (D / 1e6);
   const x = (us: number) => usToPx(us, pps);
 
-  // While playing, keep the playhead in view when the timeline is zoomed in.
-  useEffect(() => {
-    const el = viewportRef.current;
-    if (!playing || !el) return;
-    const px = usToPx(playheadUs, pps);
-    if (px < el.scrollLeft || px > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = px - el.clientWidth / 3;
-  }, [playheadUs, playing, pps]);
 
   // Ctrl+wheel zooms the timeline. Native listener: React's onWheel is passive and cannot preventDefault.
   useEffect(() => {
@@ -146,7 +137,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   };
 
   const snapTargets = (skip: { kind: Kind; id: string }) => {
-    const t = [0, D, playheadUs];
+    const t = [0, D, useEditorStore.getState().playheadUs];
     for (const z of project.edits.zooms) if (!(skip.kind === "zoom" && skip.id === z.id)) t.push(z.startUs, z.endUs);
     for (const c of project.edits.cuts) if (!(skip.kind === "cut" && skip.id === c.id)) t.push(c.startUs, c.endUs);
     for (const sc of scenes) if (!(skip.kind === "layout" && skip.id === sc.id)) t.push(sc.startUs, sc.endUs);
@@ -425,9 +416,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           )}
           {cutEls}
           {partEls}
-          <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
-            <i />
-          </div>
+          <Playhead pps={pps} viewportRef={viewportRef} />
         </div>
       </div>
     </div>
@@ -762,9 +751,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             {cutEls}
             {partEls}
 
-            <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
-              <i />
-            </div>
+            <Playhead pps={pps} viewportRef={viewportRef} />
           </div>
         </div>
       </div>
@@ -789,5 +776,26 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * The playhead alone follows the playing time, so the rest of the timeline (blocks, waves, thumbnails)
+ * does not re-render on every frame. Re-rendering it all each frame made playback stutter on long takes.
+ * While playing, it keeps itself in view when the timeline is zoomed in.
+ */
+function Playhead({ pps, viewportRef }: { pps: number; viewportRef: React.RefObject<HTMLDivElement | null> }) {
+  const playheadUs = useEditorStore((s) => s.playheadUs);
+  const playing = useEditorStore((s) => s.playing);
+  const px = usToPx(playheadUs, pps);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!playing || !el) return;
+    if (px < el.scrollLeft || px > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = px - el.clientWidth / 3;
+  }, [px, playing, viewportRef]);
+  return (
+    <div data-testid="playhead" className="ph" style={{ left: px }}>
+      <i />
+    </div>
   );
 }

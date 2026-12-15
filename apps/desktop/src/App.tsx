@@ -159,11 +159,25 @@ function BackLink() {
   );
 }
 
+/** Big timecode and the playline. Its own component so only it re-renders on every played frame. */
+function Clock({ durationUs }: { durationUs: number }) {
+  const playheadUs = useEditorStore((s) => s.playheadUs);
+  return (
+    <>
+      <div className="timecode" aria-hidden="true">
+        {mmss(playheadUs)}
+      </div>
+      <div className="playline" data-testid="clock">
+        Playhead {mmsst(playheadUs)} / Length {mmsst(durationUs)}
+      </div>
+    </>
+  );
+}
+
 function Editor({ dir }: { dir: string }) {
   const status = useEditorStore((s) => s.status);
   const error = useEditorStore((s) => s.error);
   const project = useEditorStore((s) => s.project);
-  const playheadUs = useEditorStore((s) => s.playheadUs);
   const load = useEditorStore((s) => s.load);
   const loadingText = useEditorStore((s) => s.loadingText);
   const warning = useEditorStore((s) => s.warning);
@@ -306,12 +320,7 @@ function Editor({ dir }: { dir: string }) {
         <WarningBar text={(aiWarning ?? warning)!} />
       ) : null}
       <main className="main">
-        <div className="timecode" aria-hidden="true">
-          {mmss(playheadUs)}
-        </div>
-        <div className="playline" data-testid="clock">
-          Playhead {mmsst(playheadUs)} / Length {mmsst(project.durationUs)}
-        </div>
+        <Clock durationUs={project.durationUs} />
         <Preview />
         <Inspector compact={lanesExpanded} />
       </main>
