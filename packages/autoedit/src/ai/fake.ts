@@ -19,7 +19,10 @@ export class FakeProvider implements AiProvider {
     });
     const words = input.words;
     const texts = words.map((w) => norm(w.text));
-    const result: AiResult = { mistakes: [], contextFillers: [], zooms: [] };
+    const result: AiResult = { mistakes: [], contextFillers: [], zooms: [], keeps: [], minSilenceSec: null };
+    // Notes: "pausas acima de 2 s" / "pauses over 2 s" sets the shortest pause to cut.
+    const pause = input.brief?.match(/(?:pausas?|pauses?)[^0-9]{0,20}(\d+(?:[.,]\d+)?)\s*s/i);
+    if (pause) result.minSilenceSec = Number(pause[1]!.replace(",", "."));
 
     // A restart: the same three words again within a few words; cut the first try.
     for (let i = 0; i + 3 < texts.length; i++) {

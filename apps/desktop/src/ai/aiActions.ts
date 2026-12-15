@@ -1,6 +1,6 @@
-import { buildAiEdits, cleanWords, micLevels, validateResult, zoomCandidates, type AiResult, type Levels } from "@marz/autoedit";
-import { aiEdits, type Project } from "@marz/format";
-import { setAiKinds, setAiPace } from "@marz/timeline";
+import { buildAiEdits, cleanWords, combineLevels, micLevels, sampleLevels, validateResult, wavLevels, zoomCandidates, type AiResult, type Levels } from "@marz/autoedit";
+import { aiEdits, type AiListen, type Project } from "@marz/format";
+import { setAiKinds, setAiPace, setAiSettings } from "@marz/timeline";
 import { isTauri } from "../platform";
 import { useAppStore } from "../state/appStore";
 import { useEditorStore } from "../state/editorStore";
@@ -26,6 +26,34 @@ async function readLevels(): Promise<Levels | null> {
   }
 }
 
+/** Computer sound levels (null without the track or when it cannot be read). WAV is read directly;
+ * other files (`system.opus` from All day) are decoded by the webview. */
+async function readSystemLevels(): Promise<Levels | null> {
+  const { storage, project } = useEditorStore.getState();
+  const sys = project?.tracks.system;
+  if (!storage || !sys) return null;
+  try {
+    const res = await fetch(storage.fileUrl(sys.file));
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    if (/\.wav$/i.test(sys.file)) return wavLevels(buf, sys.offsetUs);
+    const ctx = new OfflineAudioContext(1, 1, 48_000);
+    const audio = await ctx.decodeAudioData(buf);
+    const chans = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+    return sampleLevels(chans, audio.sampleRate, sys.offsetUs);
+  } catch (e) {
+    console.warn("computer sound levels unavailable", e);
+    return null;
+  }
+}
+
+/** What counts as sound for silences in this project (undefined: the mic levels). */
+function soundOf(project: Project, levels: Levels | null): Levels | null | undefined {
+  const sys = useEditorStore.getState().systemLevels;
+  if ((aiEdits(project).listen ?? "both") !== "both" || !sys) return undefined;
+  return combineLevels(levels, sys);
+}
+
 /** After opening a project: the transcript words for captions and the Captions lane. */
 export async function loadTranscriptWords(): Promise<void> {
   const s = useEditorStore.getState();
@@ -34,7 +62,9 @@ export async function loadTranscriptWords(): Promise<void> {
   const t = await readTranscript(storage, useEditorStore.getState().project);
   if (!t || useEditorStore.getState().storage !== storage) return;
   const levels = await readLevels();
+  const system = await readSystemLevels();
   if (useEditorStore.getState().storage !== storage) return;
+  useEditorStore.getState().setSystemLevels(system);
   useEditorStore.getState().setTranscript(cleanWords(t.words, levels), t.sections, levels);
 }
 
@@ -101,6 +131,7 @@ async function run(withTranscription: boolean, keepWarning = false): Promise<voi
       transcribe: withTranscription && isTauri() && dir ? (onPct, signal) => transcribeProject(dir, onPct, signal) : null,
       readTranscript: () => readTranscript(storage, useEditorStore.getState().project),
       readLevels,
+      readSystemLevels,
       onStatus: (status) => {
         if (!ac.signal.aborted) useEditorStore.getState().setAi({ status });
       },
@@ -113,7 +144,9 @@ async function run(withTranscription: boolean, keepWarning = false): Promise<voi
     useEditorStore.setState({ newPartUs: null });
     const now = useEditorStore.getState();
     const levels = await readLevels();
+    const system = await readSystemLevels();
     if (!ac.signal.aborted) {
+      now.setSystemLevels(system);
       const t = await readTranscript(storage, useEditorStore.getState().project);
       now.setTranscript(out.words, t?.sections ?? [], levels);
       const prev = keepWarning ? now.ai.warning : null;
@@ -133,9 +166,9 @@ function rebuild(project: Project) {
   const words = s.words;
   const candidates = zoomCandidates(s.events, project);
   const last = aiEdits(project).lastResult;
-  const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates }) : null;
+  const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates, brief: aiEdits(project).brief }) : null;
   const ai: AiResult | null = v && !("refused" in v) ? v : null;
-  return buildAiEdits({ project, words, levels: s.levels, candidates, ai });
+  return buildAiEdits({ project, words, levels: s.levels, sound: soundOf(project, s.levels), candidates, ai });
 }
 
 const withAi = (p: Project, patch: Partial<ReturnType<typeof aiEdits>>): Project => ({
@@ -165,4 +198,23 @@ export function setKind(kind: "silences" | "fillers" | "mistakes" | "zooms" | "c
   }
   const next = rebuild(withAi(s.project, { kinds }));
   s.apply(setAiKinds(kinds, next));
+}
+
+/** Listen: what counts as sound for silences ("mic" only or "both" with the computer sound). With a
+ * transcript the cuts are rebuilt at once; without one the next Edit with AI uses it. */
+export function setListen(listen: AiListen): void {
+  const s = useEditorStore.getState();
+  if (!s.project || (aiEdits(s.project).listen ?? "both") === listen) return;
+  const project = withAi(s.project, { listen });
+  const rebuilt = s.words.length > 0 ? rebuild(project) : null;
+  s.apply(setAiSettings({ listen }, rebuilt));
+}
+
+/** His notes on how to edit. Saved with the project; they reach the AI on the next Edit with AI. */
+export function setBrief(brief: string): void {
+  const s = useEditorStore.getState();
+  if (!s.project) return;
+  const clean = brief.trim();
+  if ((aiEdits(s.project).brief ?? "") === clean) return;
+  s.apply(setAiSettings({ brief: clean || undefined }, null));
 }

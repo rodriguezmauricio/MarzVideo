@@ -116,3 +116,16 @@ describe("zoomCandidates", () => {
     expect(c[0]!.startUs).toBeLessThan(c[1]!.startUs);
   });
 });
+
+describe("directed edit", () => {
+  test("his keeps win over silences and mistakes, and cuts carry the why", () => {
+    const { cuts } = run(project(), { ...result, keeps: [{ fromWordId: "w1", toWordId: "w2", why: "intro" }] });
+    expect(cuts.some((c) => c.reason === "silence" && c.startUs < ms(2400))).toBe(false);
+    const mistake = cuts.find((c) => c.reason === "mistake")!;
+    expect((mistake as { why?: string }).why).toBe("repeated take");
+  });
+
+  test("a pause limit from his notes leaves shorter pauses", () => {
+    expect(run(project(), { ...result, minSilenceSec: 3 }).cuts.some((c) => c.reason === "silence")).toBe(false);
+  });
+});

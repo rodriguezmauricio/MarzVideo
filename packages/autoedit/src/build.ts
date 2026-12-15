@@ -2,7 +2,7 @@ import { aiEdits, type Cut, type MarzEvent, type Project, type RejectedAiEdit, t
 import { suggestZooms } from "@marz/timeline";
 import type { AiResult, ZoomCandidate } from "./ai/types";
 import type { Levels } from "./levels";
-import { DEFAULT_SILENCE_GAP_US, mergeSpans, ruleCuts, type CutSpan } from "./rules";
+import { DEFAULT_SILENCE_GAP_US, mergeSpans, ruleCuts, soundFence, subtractKeeps, type CutSpan } from "./rules";
 
 /** The M1 click clusters as zoom candidates, ids `k1..kN` by start time (stable for the same events). */
 export function zoomCandidates(events: MarzEvent[], project: Project): ZoomCandidate[] {
@@ -16,6 +16,8 @@ export type BuildInput = {
   project: Project;
   words: Word[];
   levels: Levels | null;
+  /** What counts as sound for silences (mic and computer sound); missing: the mic levels. */
+  sound?: Levels | null;
   candidates: ZoomCandidate[];
   ai: AiResult | null;
   /** Spans to use instead of word rules (silences from levels when there is no transcript). */
@@ -27,18 +29,25 @@ const isRejected = (rejected: RejectedAiEdit[], s: CutSpan) =>
 
 /** A word range cut with the pace kept on both sides (like a filler): the words and the gaps to
  * the neighbouring words, minus the pace. */
-function rangeSpan(words: Word[], fromIdx: number, toIdx: number, paceUs: number, durationUs: number, reason: CutSpan["reason"]): CutSpan {
+function rangeSpan(words: Word[], fromIdx: number, toIdx: number, paceUs: number, durationUs: number, reason: CutSpan["reason"], why?: string, sound?: Levels | null): CutSpan {
   const a = words[fromIdx]!;
   const b = words[toIdx]!;
   const prev = words[fromIdx - 1];
   const next = words[toIdx + 1];
+  const fence = soundFence(sound, prev ? prev.endUs : 0, a.startUs, b.endUs, next ? next.startUs : durationUs, paceUs);
   return {
-    startUs: Math.min(a.startUs, prev ? prev.endUs + paceUs : 0),
-    endUs: Math.max(b.endUs, next ? next.startUs - paceUs : durationUs),
+    startUs: Math.min(a.startUs, Math.max(fence.from, prev ? prev.endUs + paceUs : 0)),
+    endUs: Math.max(b.endUs, Math.min(fence.to, next ? next.startUs - paceUs : durationUs)),
     reason,
     fromWordId: a.id,
     toWordId: b.id,
+    ...(why ? { why } : {}),
   };
+}
+
+/** The silence gap: the AI's `minSilenceSec` (from his notes) or the default. */
+export function silenceGapOf(ai: AiResult | null): number {
+  return ai?.minSilenceSec != null ? Math.round(ai.minSilenceSec * 1e6) : DEFAULT_SILENCE_GAP_US;
 }
 
 /** Every AI edit for this project: rule cuts, the AI's mistakes and context fillers, and the zoom
@@ -50,7 +59,8 @@ export function buildAiEdits(input: BuildInput): { cuts: Cut[]; zooms: Zoom[] } 
   const durationUs = project.durationUs;
   const index = new Map(words.map((w, i) => [w.id, i]));
 
-  const spans: CutSpan[] = (input.fallbackSpans ?? ruleCuts(words, levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs, durationUs })).filter(
+  const sound = input.sound;
+  let spans: CutSpan[] = (input.fallbackSpans ?? ruleCuts(words, levels, { silenceGapUs: silenceGapOf(ai), paceUs, durationUs, sound })).filter(
     (s) => (s.reason === "silence" ? kinds.silences : kinds.fillers),
   );
 
@@ -59,29 +69,44 @@ export function buildAiEdits(input: BuildInput): { cuts: Cut[]; zooms: Zoom[] } 
       for (const m of ai.mistakes) {
         const a = index.get(m.fromWordId);
         const b = index.get(m.toWordId);
-        if (a !== undefined && b !== undefined && a <= b) spans.push(rangeSpan(words, a, b, paceUs, durationUs, "mistake"));
+        if (a !== undefined && b !== undefined && a <= b) spans.push(rangeSpan(words, a, b, paceUs, durationUs, "mistake", m.why || undefined, sound));
       }
     if (kinds.fillers)
       for (const id of ai.contextFillers) {
         const i = index.get(id);
-        if (i !== undefined) spans.push(rangeSpan(words, i, i, paceUs, durationUs, "filler"));
+        if (i !== undefined) spans.push(rangeSpan(words, i, i, paceUs, durationUs, "filler", undefined, sound));
       }
   }
 
+  // His keeps win over every cut: the words, the pauses inside, and the pace around them.
+  const keeps = (ai?.keeps ?? [])
+    .map((k) => ({ a: index.get(k.fromWordId), b: index.get(k.toWordId) }))
+    .filter((k): k is { a: number; b: number } => k.a !== undefined && k.b !== undefined && k.a <= k.b)
+    .map(({ a, b }) => ({ startUs: Math.max(0, words[a]!.startUs - paceUs), endUs: Math.min(durationUs, words[b]!.endUs + paceUs) }));
+  spans = subtractKeeps(spans, keeps);
+
+  const seen = new Map<string, number>();
   const cuts: Cut[] = mergeSpans(
     spans.filter((s) => !isRejected(rejected, s)),
     durationUs,
   )
     .filter((s) => !isRejected(rejected, s))
-    .map((s) => ({
-      id: `ai-${s.reason}-${s.fromWordId}-${s.toWordId}`,
-      startUs: s.startUs,
-      endUs: s.endUs,
-      origin: "ai",
-      reason: s.reason,
-      fromWordId: s.fromWordId,
-      toWordId: s.toWordId,
-    }));
+    .map((s) => {
+      // A gap with sound in the middle gives two silence cuts with the same words: number them.
+      const base = `ai-${s.reason}-${s.fromWordId}-${s.toWordId}`;
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      return {
+        id: n === 1 ? base : `${base}-${n}`,
+        startUs: s.startUs,
+        endUs: s.endUs,
+        origin: "ai" as const,
+        reason: s.reason,
+        fromWordId: s.fromWordId,
+        toWordId: s.toWordId,
+        ...(s.why ? { why: s.why } : {}),
+      };
+    });
 
   const zooms: Zoom[] = [];
   if (ai && kinds.zooms) {

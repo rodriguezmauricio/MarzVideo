@@ -72,6 +72,9 @@ type EditorState = {
   sections: Section[];
   /** Mic loudness, for the rules and the pace slider (null: no mic or not read yet). */
   levels: Levels | null;
+  /** Computer sound loudness, for silences when Listen is mic and computer (null: none or not read). */
+  systemLevels: Levels | null;
+  setSystemLevels: (levels: Levels | null) => void;
   /** The export preset whose caption style the preview shows: the one last picked in the Captions
    * block or the export panel. */
   captionPreset: CaptionPresetId;
@@ -130,6 +133,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   words: [],
   sections: [],
   levels: null,
+  systemLevels: null,
+  setSystemLevels: (systemLevels) => set({ systemLevels }),
   captionPreset: savedPreset(),
   setCaptionPreset: (captionPreset) => {
     try {
@@ -237,6 +242,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         words: [],
         sections: [],
         levels: null,
+        systemLevels: null,
         ai: IDLE_AI,
         inspectorTab: flagChecklist ? "checklist" : "edit",
         lookNote: look && project !== imported ? `Opened with ${look.name}, the default look.` : null,

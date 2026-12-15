@@ -233,6 +233,26 @@ export const setAiKinds =
     return withEdits(p, { cuts, zooms, ai: { ...ai, kinds } });
   };
 
+/** AI settings that are not pace or kinds (Listen, his notes). `rebuilt`: the AI edits for the new
+ * settings when they change at once (null keeps the edits until the next AI pass). */
+export const setAiSettings =
+  (patch: Partial<Pick<AiEdits, "listen" | "brief">>, rebuilt: { cuts: Cut[]; zooms: Zoom[] } | null): Command =>
+  (p) => {
+    const ai = aiEdits(p);
+    const nextAi = { ...ai, ...patch };
+    for (const k of Object.keys(patch) as Array<keyof typeof patch>) if (patch[k] === undefined) delete nextAi[k];
+    if (!rebuilt) {
+      if (sameJson(nextAi, ai)) return p;
+      return withEdits(p, { ai: nextAi });
+    }
+    const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
+    const ownZooms = p.edits.zooms.filter((z) => z.origin !== "ai");
+    const cuts = [...ownCuts, ...keepCuts(rebuilt.cuts, ownCuts, [])];
+    const zooms = [...ownZooms, ...keepZooms(rebuilt.zooms, ownZooms, [])];
+    if (sameJson(nextAi, ai) && sameJson(cuts, p.edits.cuts) && sameJson(zooms, p.edits.zooms)) return p;
+    return withEdits(p, { cuts, zooms, ai: nextAi });
+  };
+
 /** Time ranges of cuts and zooms added, changed or removed between two versions of a project.
  * Caption and setting changes are not counted. */
 export function touchedRanges(before: Project, after: Project): Range[] {
