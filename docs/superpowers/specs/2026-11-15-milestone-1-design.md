@@ -335,3 +335,8 @@ Steps 1–3 and 4 can run in parallel.
 
 Component structure, state shape, test layout, exact easing curves, timeline visuals (pending the
 separate visual design pass in the product spec, section 14).
+
+- 2026-12-15: optional `edits.audio.typing` (boolean, default true when missing). Quiet typing: the cleaned
+  mic copy `cache/mic.clean.wav` is turned down by 30 dB between sentences (transcript words padded 250 ms
+  before and 400 ms after; gaps under 0.5 s kept), so keyboard clicks drop out. No transcript means no gate.
+  `mic.wav` is never touched; preview and export read the copy when `denoise` or `typing` is on.

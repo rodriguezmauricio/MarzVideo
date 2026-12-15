@@ -63,9 +63,14 @@ describe("buildExportJob", () => {
     expect(JSON.stringify(job)).not.toContain("normalize");
   });
 
-  it("never reads the cleaned copy when noise removal is off", () => {
-    const off = { ...project, edits: { ...project.edits, audio: { denoise: false } } } as Project;
+  it("never reads the cleaned copy when noise removal and quiet typing are off", () => {
+    const off = { ...project, edits: { ...project.edits, audio: { denoise: false, typing: false } } } as Project;
     expect(buildExportJob({ project: off, preset: PRESETS.youtube, projectDir: "p", outPath: "o", cleanMic: true }).mic?.clean).toBe(false);
+  });
+
+  it("reads the cleaned copy for quiet typing alone", () => {
+    const typing = { ...project, edits: { ...project.edits, audio: { denoise: false, typing: true } } } as Project;
+    expect(buildExportJob({ project: typing, preset: PRESETS.youtube, projectDir: "p", outPath: "o", cleanMic: true }).mic?.clean).toBe(true);
   });
 
   it("passes the computer sound track when the project has one", () => {

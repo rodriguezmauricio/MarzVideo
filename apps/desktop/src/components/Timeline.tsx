@@ -794,7 +794,8 @@ function Playhead({ pps, viewportRef }: { pps: number; viewportRef: React.RefObj
     if (px < el.scrollLeft || px > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = px - el.clientWidth / 3;
   }, [px, playing, viewportRef]);
   return (
-    <div data-testid="playhead" className="ph" style={{ left: px }}>
+    // Moved with a transform, so each frame only recomposites the line instead of laying out the track.
+    <div data-testid="playhead" className="ph" style={{ left: 0, transform: `translateX(${px}px)` }}>
       <i />
     </div>
   );

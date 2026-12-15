@@ -161,3 +161,4 @@
 /* timeline: narrower labels, and the rows scroll when the PC sound row does not fit */
 .app .tl-gutter { width: 128px; }
 .app .tl-body { overflow-y: auto; align-items: flex-start; scrollbar-width: thin; scrollbar-color: var(--st-line2) transparent; }
+.ph { will-change: transform; }

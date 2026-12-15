@@ -206,7 +206,7 @@ export const useExportStore = create<ExportState>((set, get) => ({
         captions = { blocks: captionBlocks(project, words, look), look, style };
       }
       // Noise removal: make (or find) the cleaned mic copy first; without it the export uses mic.wav.
-      const cleanMic = isTauri() ? await cleanMicForExport(project, dir) : false;
+      const cleanMic = isTauri() ? await cleanMicForExport(project, dir, words) : false;
       const report = await exportProject({
         project,
         cleanMic,

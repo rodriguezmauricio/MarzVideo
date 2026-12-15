@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { audioEdits, type AudioTrackKey, type Project } from "@marz/format";
+import { audioEdits, usesCleanMic, type AudioTrackKey, type Project } from "@marz/format";
 import { setAudioOption, setTrackFade, setTrackMuted, setTrackVolume } from "@marz/timeline";
 import { cleanLine, useCleanMic } from "../audio/cleanMic";
 import { useEditorStore } from "../state/editorStore";
@@ -86,11 +86,16 @@ export function AudioBlock({ project }: { project: Project }) {
           <Toggle label={imported ? "Remove file noise" : "Remove mic noise"} on={audio.denoise} onChange={(on) => apply(setAudioOption("denoise", on))} compact />
         </div>
       )}
+      {mic && (
+        <div className="k34-wrap">
+          <Toggle label="Quiet typing between sentences" on={audio.typing} onChange={(on) => apply(setAudioOption("typing", on))} compact />
+        </div>
+      )}
       <div className="k34-wrap">
         <Toggle label="Even loudness at export" on={audio.normalize} onChange={(on) => apply(setAudioOption("normalize", on))} compact />
       </div>
       <div className="insp-last">
-        {mic ? `${cleanLine(clean, audio.denoise, imported ? "file audio" : "mic")}. ` : ""}
+        {mic ? `${cleanLine(clean, usesCleanMic(audio), imported ? "file audio" : "mic")}. ` : ""}
         {audio.normalize ? "Export at -14 LUFS." : "Export keeps the mix level."}
       </div>
     </div>

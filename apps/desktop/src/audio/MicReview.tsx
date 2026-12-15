@@ -5,7 +5,7 @@ import { mmss } from "../components/timecode";
 import { isTauri } from "../platform";
 import { useAppStore } from "../state/appStore";
 import { useEditorStore } from "../state/editorStore";
-import { ensureCleanMic } from "./cleanMic";
+import { cleanOpts, ensureCleanMic } from "./cleanMic";
 
 function stamp(us: number) {
   const ms = Math.floor(us / 1000);
@@ -63,7 +63,7 @@ export function MicReview({ project }: { project: Project }) {
     setActive(true);
     setStatus(cleaned ? "Preparing cleaned audio..." : "Opening original audio...");
     try {
-      const file = cleaned ? await ensureCleanMic(dir, mic.file) : mic.file;
+      const file = cleaned ? await ensureCleanMic(dir, mic.file, cleanOpts(editor.project!, editor.words)) : mic.file;
       if (request.current !== id) return;
       if (!file) { stop("Could not prepare cleaned audio."); return; }
       const el = new Audio();

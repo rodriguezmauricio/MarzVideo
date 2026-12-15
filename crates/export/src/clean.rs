@@ -12,6 +12,8 @@ use std::time::UNIX_EPOCH;
 pub const CLEAN_REL: &str = "cache/mic.clean.wav";
 const STAMP: &str = "mic.clean.json";
 const STAMP_VERSION: u32 = 2;
+/// Filter used when only typing is quieted and noise removal is off.
+pub const PASS_FILTER: &str = "anull";
 /// No download needed: rumble cut below 80 Hz, FFT denoiser with noise tracking. Sample count in
 /// equals sample count out, so sync holds.
 pub const FFT_FILTER: &str = "highpass=f=80,afftdn=nr=20:nf=-50:tn=1";
@@ -81,13 +83,34 @@ pub fn clean_args(input: &Path, output: &Path, filter: &str) -> Vec<String> {
 
 /// Make the cleaned copy of `project_dir/<mic_file>` unless a fresh one is there. Writes to a temp
 /// name, then renames, then writes the stamp. Returns the copy's path relative to the project.
+/// `speech`: when set, typing and other sounds between sentences are turned down (see `quiet_gaps`);
+/// the ranges are in mic file time, microseconds. `denoise` false keeps the sound as recorded
+/// apart from that.
 pub fn ensure_clean(ffmpeg: &Path, project_dir: &Path, mic_file: &str, models_dir: Option<&Path>) -> Result<String, String> {
+    ensure_clean_with(ffmpeg, project_dir, mic_file, models_dir, true, None)
+}
+
+pub fn ensure_clean_with(
+    ffmpeg: &Path,
+    project_dir: &Path,
+    mic_file: &str,
+    models_dir: Option<&Path>,
+    denoise: bool,
+    speech: Option<&[(u64, u64)]>,
+) -> Result<String, String> {
     let mic = project_dir.join(mic_file);
     if !mic.is_file() {
         return Err(format!("{mic_file} is missing"));
     }
-    let (filter, cwd) = pick_filter(models_dir);
-    if is_fresh(project_dir, &mic, filter) {
+    // No transcript speech at all would turn the whole take down: never gate on an empty list.
+    let speech = speech.filter(|r| !r.is_empty());
+    let (filter, cwd) = if denoise { pick_filter(models_dir) } else { (PASS_FILTER, None) };
+    // The stamp names the filter and the speech the gate used, so a new transcript makes a new copy.
+    let key = match speech {
+        Some(r) => format!("{filter}|quiet-typing:{}", ranges_hash(r)),
+        None => filter.to_string(),
+    };
+    if is_fresh(project_dir, &mic, &key) {
         return Ok(CLEAN_REL.to_string());
     }
     let dir = cache_dir(project_dir);
@@ -103,11 +126,31 @@ pub fn ensure_clean(ffmpeg: &Path, project_dir: &Path, mic_file: &str, models_di
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("noise removal failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
+    if let Some(r) = speech {
+        if let Err(e) = crate::quiet::quiet_wav_file(&tmp, r) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("could not quiet the typing: {e}"));
+        }
+    }
     let _ = std::fs::remove_file(dir.join(STAMP));
     std::fs::rename(&tmp, clean_path(project_dir)).map_err(|e| format!("could not move the cleaned mic into place: {e}"))?;
-    let stamp = stamp_of(&mic, filter).map_err(|e| e.to_string())?;
+    let stamp = stamp_of(&mic, &key).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(STAMP), serde_json::to_string_pretty(&stamp).unwrap_or_default()).map_err(|e| format!("could not write the stamp: {e}"))?;
     Ok(CLEAN_REL.to_string())
+}
+
+/// FNV-1a over the ranges: a short, stable name for one transcript's speech.
+fn ranges_hash(r: &[(u64, u64)]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (a, b) in r {
+        for v in [a, b] {
+            for byte in v.to_le_bytes() {
+                h ^= byte as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    format!("{h:016x}")
 }
 
 #[cfg(test)]

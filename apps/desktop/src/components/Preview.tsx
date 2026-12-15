@@ -7,7 +7,8 @@ import { addHold, updateHold } from "@marz/timeline";
 import { VERTICAL_SIZE, type Box } from "@marz/compositor";
 import { drawVertical } from "../vertical/drawVertical";
 import { aimFrameAt, HOLD_LEN_US } from "../vertical/verticalActions";
-import { ensureCleanMic, previewMicFile, useCleanMic } from "../audio/cleanMic";
+import { cleanKey, cleanOpts, ensureCleanMic, previewMicFile, useCleanMic } from "../audio/cleanMic";
+import { usesCleanMic } from "@marz/format";
 import { useAppStore } from "../state/appStore";
 import { captionBlocks, captionStyle, loadCaptionFont } from "../ai/captionStyle";
 import { previewProjectFor, useEditorStore } from "../state/editorStore";
@@ -100,10 +101,14 @@ export function Preview() {
   const dir = useAppStore((s) => s.dir);
   const audio = audioEdits(project);
   const clean = useCleanMic((s) => s.state);
-  const micFile = mic ? previewMicFile(clean, dir, mic.file, audio.denoise) : null;
+  const cleanOn = usesCleanMic(audio);
+  const words = useEditorStore((s) => s.words);
+  const opts = useMemo(() => cleanOpts(project, words), [project.tracks.mic?.offsetUs, audio.denoise, audio.typing, words]);
+  const key = cleanKey(opts);
+  const micFile = mic ? previewMicFile(clean, dir, mic.file, cleanOn) : null;
   useEffect(() => {
-    if (dir && mic && audio.denoise) void ensureCleanMic(dir, mic.file);
-  }, [dir, mic?.file, audio.denoise]);
+    if (dir && mic && cleanOn) void ensureCleanMic(dir, mic.file, opts);
+  }, [dir, mic?.file, cleanOn, key]);
 
   /** Volume, mute and fades of each track at source time `srcUs` (output time for the fades), the
    *  same envelope the export's `afade` applies. The element volume caps at 100%. */
@@ -124,7 +129,6 @@ export function Preview() {
     }
   };
 
-  const words = useEditorStore((s) => s.words);
   const vertical = useEditorStore((s) => s.verticalPreview);
   // The vertical preview always shows the vertical preset's caption style.
   const preset = useEditorStore((s) => (s.verticalPreview ? "vertical" : s.captionPreset));

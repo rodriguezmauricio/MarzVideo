@@ -45,7 +45,7 @@ export const setTrackFade =
   };
 
 export const setAudioOption =
-  (key: "denoise" | "normalize", on: boolean): Command =>
+  (key: "denoise" | "normalize" | "typing", on: boolean): Command =>
   (p) => {
     const cur = audioEdits(p);
     return cur[key] === on ? p : writeAudio(p, { ...cur, [key]: on });
