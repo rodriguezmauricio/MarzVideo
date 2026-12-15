@@ -75,6 +75,8 @@ const CutSchema = z.preprocess(
       origin: z.enum(CUT_ORIGINS).optional(),
       /** Why the AI pass cut it. An unknown reason is dropped from the type but kept on save. */
       reason: z.enum(CUT_REASONS).optional(),
+      /** Added 2026-12-15: why the AI cut it, a few words ("restarted sentence", "off topic"). */
+      why: z.string().optional().catch(undefined),
     })
     .passthrough(),
 );
@@ -144,6 +146,10 @@ const AiEditsSchema = z
       .passthrough()
       .optional(),
     lastResult: z.unknown().optional(),
+    // Added 2026-12-15: what counts as sound for silence cuts ("mic" only, or mic and computer
+    // sound, "both"; missing means "both") and his own notes on how to edit, sent to the AI.
+    listen: z.enum(["mic", "both"]).optional().catch(undefined),
+    brief: z.string().optional().catch(undefined),
   })
   .passthrough();
 
@@ -332,7 +338,13 @@ export type AiEdits = {
   rejected: RejectedAiEdit[];
   lastRun?: { at: string; provider: string; model: string; languages: string[] };
   lastResult?: unknown;
+  /** What counts as sound for silence cuts. Missing: "both" (mic and computer sound). */
+  listen?: AiListen;
+  /** His notes on how to edit ("keep the demos with sound"), sent to the AI with the transcript. */
+  brief?: string;
 };
+
+export type AiListen = "mic" | "both";
 
 export const DEFAULT_AI_EDITS: AiEdits = {
   paceUs: 300_000,

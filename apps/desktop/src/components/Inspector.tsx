@@ -8,7 +8,7 @@ import { KeysBlock, KeysInspector } from "./KeysPanel";
 import { useEffect, useState } from "react";
 import { aiEdits, BORDER_COLOR_NAMES, cursorKind, cursorSections, keyItems, drawingStrokes, STROKE_COLORS, strokeWidths, type Stroke, type StrokeColor, cameraBorder, cameraEdits, cameraScenes, captionEdits, LAYOUT_KINDS, PIP_CORNERS, PIP_SIZES, type BorderColor, type Corner, type Cut, type PipShape, type Project, type Scene, type Word, type Zoom } from "@marz/format";
 import { setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
-import { setKind, setPace } from "../ai/aiActions";
+import { setBrief, setKind, setListen, setPace } from "../ai/aiActions";
 import { CaptionsBlock } from "../captions/CaptionsBlock";
 import { setCaptionStartAt, useCaptionFacts, wordCaptionState } from "../captions/captionActions";
 import { TranscriptPanel } from "../captions/TranscriptPanel";
@@ -138,7 +138,10 @@ function CutInspector({ cut, durationUs }: { cut: Cut; durationUs: number }) {
         <span>{seconds1(cut.endUs - cut.startUs)}</span>
       </div>
       {cut.origin === "ai" && (
-        <p className="insp-note">Cut by AI: {cutCapLabel(cut)}. Delete it and the next AI pass leaves this part alone.</p>
+        <p className="insp-note">
+          Cut by AI: {cutCapLabel(cut)}
+          {cut.why ? ` (${cut.why})` : ""}. Delete it and the next AI pass leaves this part alone.
+        </p>
       )}
       <p className="insp-note">The original recording is untouched. Delete the cut to bring this part back.</p>
       <div className="btns">
@@ -429,8 +432,77 @@ const KINDS: Array<[KindKey, string]> = [
   ["captions", "Captions"],
 ];
 
-/** AI edit block of the Project panel: pace slider, kind toggles, last run. */
+/** Lines that start his notes; a tap adds one to the box. */
+const BRIEF_STARTERS = [
+  "Keep the parts where the computer plays sound.",
+  "Only cut pauses over 2 s.",
+  "Cut talk that is off topic.",
+  "Keep my jokes and reactions.",
+];
+
+/** How to edit: what counts as sound for silences, and his notes for the AI. */
+function DirectBlock({ project }: { project: Project }) {
+  const ai = aiEdits(project);
+  const listen = ai.listen ?? "both";
+  const hasSystem = Boolean(project.tracks.system);
+  const [text, setText] = useState(ai.brief ?? "");
+  useEffect(() => setText(ai.brief ?? ""), [ai.brief]);
+  const add = (line: string) => {
+    const next = text.trim() ? `${text.trim()}\n${line}` : line;
+    setText(next);
+    setBrief(next);
+  };
+  return (
+    <div className="insp-ai insp-direct">
+      <div className="mut insp-sec">How to edit</div>
+      <div className="irow">
+        <span>Silence means</span>
+        <span className="seg" role="radiogroup" aria-label="Silence means">
+          <button type="button" role="radio" aria-checked={listen === "mic"} className={listen === "mic" ? "on" : ""} onClick={() => setListen("mic")}>
+            Mic quiet
+          </button>
+          <button type="button" role="radio" aria-checked={listen === "both"} disabled={!hasSystem}
+            className={listen === "both" ? "on" : ""} onClick={() => setListen("both")}>
+            Mic and PC quiet
+          </button>
+        </span>
+      </div>
+      <label className="direct-label" htmlFor="direct-notes">Your notes for the AI</label>
+      <textarea
+        id="direct-notes"
+        className="direct-notes"
+        rows={4}
+        spellCheck={false}
+        placeholder="Keep the game sound. Cut the part where I read the chat."
+        value={text}
+        onChange={(e) => setText(e.currentTarget.value)}
+        onBlur={() => setBrief(text)}
+        // Typing here never reaches the editor hotkeys.
+        onKeyDown={(e) => e.stopPropagation()}
+      />
+      <div className="direct-starters">
+        {BRIEF_STARTERS.map((line) => (
+          <button key={line} type="button" className="fb fb-line" onClick={() => add(line)}>
+            + {line}
+          </button>
+        ))}
+      </div>
+      <p className="insp-note">Edit with AI (Shift+E) follows these notes. Each AI cut says why.</p>
+    </div>
+  );
+}
+
+/** AI edit block of the Project panel: how to edit, pace slider, kind toggles, last run. */
 function AiBlock({ project }: { project: Project }) {
+  return (
+    <>
+      <DirectBlock project={project} />
+      <AiSettingsBlock project={project} />
+    </>
+  );
+}
+
+function AiSettingsBlock({ project }: { project: Project }) {
   const ai = aiEdits(project);
   const run = ai.lastRun;
   const [shown, setShown] = useState(ai.paceUs);

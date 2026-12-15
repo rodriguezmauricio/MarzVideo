@@ -18,6 +18,7 @@ export function chunkInput(input: EditPassInput, durationUs: number): EditPassIn
       sections: input.sections.filter((s) => inside(s.startUs, s.endUs)),
       ruleCuts: input.ruleCuts.filter((c) => inside(c.startUs, c.endUs)),
       candidates: input.candidates.filter((c) => inside(c.startUs, c.endUs)),
+      brief: input.brief,
     });
     if (b >= durationUs) break;
   }

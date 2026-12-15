@@ -1,8 +1,8 @@
 import type { Word } from "@marz/format";
 import { describe, expect, test } from "vitest";
 import { isPureFiller } from "./fillers";
-import type { Levels } from "./levels";
-import { cleanWords, levelCuts, ruleCuts } from "./rules";
+import { combineLevels, type Levels } from "./levels";
+import { cleanWords, levelCuts, ruleCuts, subtractKeeps } from "./rules";
 
 const S = 1_000_000;
 const ms = (n: number) => n * 1000;
@@ -142,6 +142,43 @@ describe("levelCuts", () => {
     expect(cuts).toEqual([
       { startUs: ms(1300), endUs: ms(2700), reason: "silence", fromWordId: "t1000", toWordId: "t3000" },
       { startUs: ms(4300), endUs: 6 * S, reason: "silence", fromWordId: "t4000", toWordId: "t6000" },
+    ]);
+  });
+});
+
+describe("computer sound counts as sound", () => {
+  test("a gap with the computer playing is cut only where both are quiet", () => {
+    const words = [w("one", 0, 500), w("two", 8000, 8500)];
+    const mic = levels(9 * S, voicedFor(words));
+    const pc = levels(9 * S, [[ms(3000), ms(5000)]]); // a video plays 3 s to 5 s
+    const sound = combineLevels(mic, { ...pc, floor: 0.01 })!;
+    const cuts = ruleCuts(words, mic, { ...opts, durationUs: 9 * S, sound });
+    // Quiet 0.5-3 s and 5-8 s: pace kept next to the words and next to the video.
+    expect(cuts.map((c) => [c.startUs, c.endUs])).toEqual([
+      [ms(800), ms(2700)],
+      [ms(5300), ms(7700)],
+    ]);
+    expect(cuts.every((c) => c.reason === "silence")).toBe(true);
+  });
+
+  test("without the computer sound the same gap is cut whole", () => {
+    const words = [w("one", 0, 500), w("two", 8000, 8500)];
+    const mic = levels(9 * S, voicedFor(words));
+    expect(ruleCuts(words, mic, { ...opts, durationUs: 9 * S }).map((c) => [c.startUs, c.endUs])).toEqual([[ms(800), ms(7700)]]);
+  });
+
+  test("no transcript: level cuts hear the computer too", () => {
+    const mic = levels(9 * S, [[0, ms(500)]]);
+    const pc = levels(9 * S, [[ms(3000), ms(9000)]]);
+    const cuts = levelCuts(combineLevels(mic, pc)!, { ...opts, durationUs: 9 * S });
+    expect(cuts.map((c) => [c.startUs, c.endUs])).toEqual([[ms(800), ms(2700)]]);
+  });
+
+  test("keeps cut a span in two", () => {
+    const span = { startUs: 0, endUs: 10 * S, reason: "silence" as const, fromWordId: "a", toWordId: "b" };
+    expect(subtractKeeps([span], [{ startUs: 2 * S, endUs: 3 * S }]).map((c) => [c.startUs, c.endUs])).toEqual([
+      [0, 2 * S],
+      [3 * S, 10 * S],
     ]);
   });
 });

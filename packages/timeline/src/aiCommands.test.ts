@@ -9,6 +9,7 @@ import {
   replaceAutoZooms,
   setAiKinds,
   setAiPace,
+  setAiSettings,
   setCaptionHidden,
   setCaptionText,
   touchedRanges,
@@ -208,5 +209,17 @@ describe("caption fixes", () => {
   test("caption changes are not counted as touched ranges", () => {
     const a = base();
     expect(touchedRanges(a, setCaptionText("w1", "x")(a))).toEqual([]);
+  });
+});
+
+describe("setAiSettings", () => {
+  test("stores listen and notes as one step, clears notes with undefined", () => {
+    let p = base();
+    p = setAiSettings({ listen: "mic", brief: "keep the demos" }, null)(p);
+    expect(aiEdits(p).listen).toBe("mic");
+    expect(aiEdits(p).brief).toBe("keep the demos");
+    expect(setAiSettings({ listen: "mic" }, null)(p)).toBe(p);
+    p = setAiSettings({ brief: undefined }, null)(p);
+    expect("brief" in aiEdits(p)).toBe(false);
   });
 });
