@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { keptSegments } from "@marz/timeline";
 import type { Project } from "@marz/format";
-import { audioStep, mediaTimeUs, nextPlaybackTime, sourceTimeUs } from "./clock";
+import { audioStep, mediaTimeUs, nextPlaybackTime, playbackTarget, SEEK_SLACK_US, sourceTimeUs } from "./clock";
 
 const D = 10_000_000;
 const cut = (id: string, startUs: number, endUs: number) => ({ id, startUs, endUs });
@@ -111,5 +111,19 @@ describe("audioStep", () => {
 
   test("an ended track is left alone", () => {
     expect(audioStep({ ...base, wantS: 5, currentS: 3, ended: true })).toEqual({});
+  });
+});
+
+
+describe("playbackTarget", () => {
+  const segs = [{ srcStartUs: 2_000_000, srcEndUs: 5_000_000, outStartUs: 0 }];
+  test("jumps over a cut", () => {
+    expect(playbackTarget(segs, 0)).toBe(2_000_000);
+  });
+  test("plays on when a seek landed just before the kept part", () => {
+    expect(playbackTarget(segs, 2_000_000 - SEEK_SLACK_US + 1)).toBe(2_000_000 - SEEK_SLACK_US + 1);
+  });
+  test("ends after the last kept part", () => {
+    expect(playbackTarget(segs, 5_000_000)).toBeNull();
   });
 });

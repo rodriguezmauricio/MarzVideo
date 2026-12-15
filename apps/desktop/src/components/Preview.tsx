@@ -12,7 +12,7 @@ import { usesCleanMic } from "@marz/format";
 import { useAppStore } from "../state/appStore";
 import { captionBlocks, captionStyle, loadCaptionFont } from "../ai/captionStyle";
 import { previewProjectFor, useEditorStore } from "../state/editorStore";
-import { audioStep, mediaTimeUs, nextPlaybackTime, playbackEnded, sourceTimeUs, startTimeForPlay } from "../playback/clock";
+import { audioStep, mediaTimeUs, playbackEnded, playbackTarget, sourceTimeUs, startTimeForPlay } from "../playback/clock";
 import { readFirstFrameUs } from "../playback/firstFrame";
 import { screenErrorText } from "../playback/screenError";
 import { mmsst } from "./timecode";
@@ -406,7 +406,8 @@ export function Preview() {
         useEditorStore.getState().seek(live.current.project.durationUs);
         return;
       }
-      const next = nextPlaybackTime(live.current.segs, srcUs) ?? srcUs;
+      // While a seek is under way the video time is not settled yet: draw, but do not seek again.
+      const next = video.seeking ? srcUs : playbackTarget(live.current.segs, srcUs) ?? srcUs;
       if (next !== srcUs) seekMedia(next);
       for (const [audio, track] of audios()) {
         const step = audioStep({ wantS: (next - track.offsetUs) / 1e6, currentS: audio.currentTime, paused: audio.paused, ended: audio.ended, videoPaused: video.paused });

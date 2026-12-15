@@ -10,6 +10,20 @@ export function nextPlaybackTime(segs: Segment[], srcUs: number): number | null 
   return null;
 }
 
+/** A video seek can land a little before the time asked for (the decoder reports the frame it shows).
+ *  Inside this much before a kept part, playback goes on instead of seeking again. Without it the
+ *  player kept seeking to the same cut end and stuck in a loop or shook at every cut. */
+export const SEEK_SLACK_US = 60_000;
+
+/** Like `nextPlaybackTime`, for the play loop: a time just before a kept part counts as in it. */
+export function playbackTarget(segs: Segment[], srcUs: number): number | null {
+  for (const s of segs) {
+    if (srcUs < s.srcStartUs - SEEK_SLACK_US) return s.srcStartUs;
+    if (srcUs < s.srcEndUs) return srcUs;
+  }
+  return null;
+}
+
 /** True when playback has nothing left to play: the clock ran out of kept time, or the video element itself ended. */
 export function playbackEnded(segs: Segment[], srcUs: number, videoEnded: boolean): boolean {
   return videoEnded || nextPlaybackTime(segs, srcUs) === null;
