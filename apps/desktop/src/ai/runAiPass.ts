@@ -3,6 +3,7 @@ import {
   buildAiEdits,
   chunkInput,
   cleanWords,
+  combineLevels,
   DEFAULT_SILENCE_GAP_US,
   EMPTY_RESULT,
   levelCuts,
@@ -15,7 +16,7 @@ import {
   type AiResult,
   type Levels,
 } from "@marz/autoedit";
-import { aiEdits, checklistItems, type MarzEvent, type Project, type Transcript, type Word } from "@marz/format";
+import { aiEdits, checklistItems, isAiEdit, isEditIncluded, type MarzEvent, type Project, type Transcript, type Word } from "@marz/format";
 import { applyAiPass, coverOpenItems, touchedRanges, type History } from "@marz/timeline";
 
 export type AiStatus =
@@ -61,6 +62,8 @@ export type AiPassDeps = {
   transcribe: ((onPct: (pct: number) => void, signal: AbortSignal) => Promise<void>) | null;
   readTranscript: () => Promise<Transcript | null>;
   readLevels: () => Promise<Levels | null>;
+  /** The computer sound's levels (null without one). Missing: silences hear the mic only. */
+  readSystemLevels?: () => Promise<Levels | null>;
   onStatus: (s: AiStatus) => void;
   signal: AbortSignal;
   now?: () => Date;
@@ -96,6 +99,11 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
 
   const levels = await deps.readLevels().catch(() => null);
   if (aborted(signal)) return none;
+  const listen = aiEdits(snapshot).listen ?? "both";
+  const system = listen === "both" && deps.readSystemLevels ? await deps.readSystemLevels().catch(() => null) : null;
+  if (aborted(signal)) return none;
+  // What counts as sound for silences: mic and computer sound, unless he picked the mic only.
+  const sound = system ? combineLevels(levels, system) : undefined;
 
   let transcript: Transcript | null = null;
   if (snapshot.tracks.mic) {
@@ -123,7 +131,8 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
   const durationUs = project.durationUs;
 
   // No transcript at all (failed, declined, no mic): silences from the mic level only.
-  const fallbackSpans = !transcript && levels ? levelCuts(levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }) : undefined;
+  const quietSource = sound ?? levels;
+  const fallbackSpans = !transcript && quietSource ? levelCuts(quietSource, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }) : undefined;
   if (words.length === 0 && !fallbackSpans) {
     onStatus({ step: "nothing" });
     return { warnings, words, applied: false };
@@ -140,8 +149,9 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
     const input = {
       words: scopeWords,
       sections: (transcript?.sections ?? []).filter((s) => fromUs === null || s.endUs > fromUs),
-      ruleCuts: ruleCuts(words, levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs }).filter(inScope),
+      ruleCuts: ruleCuts(words, levels, { silenceGapUs: DEFAULT_SILENCE_GAP_US, paceUs: settings.paceUs, durationUs, sound }).filter(inScope),
       candidates: candidates.filter(inScope),
+      brief: settings.brief?.trim() || undefined,
     };
     try {
       const results: AiResult[] = [];
@@ -166,17 +176,17 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
   const current = history.current;
   if (aiFailed) {
     const last = aiEdits(current).lastResult;
-    const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates }) : null;
+    const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates, brief: settings.brief }) : null;
     ai = v && !("refused" in v) ? v : null;
   }
   // Record more: the kept AI answer of the earlier parts joins the new part's answer.
   if (fromUs !== null && !aiFailed) {
     const last = aiEdits(current).lastResult;
-    const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates }) : null;
+    const v = last ? validateResult(last, { words, sections: [], ruleCuts: [], candidates, brief: settings.brief }) : null;
     const before = v && !("refused" in v) ? v : null;
     if (before) ai = ai ? mergeResults([before, ai], words) : before;
   }
-  const next = buildAiEdits({ project: current, words, levels, candidates, ai, fallbackSpans });
+  const next = buildAiEdits({ project: current, words, levels, sound, candidates, ai, fallbackSpans });
   // No AI answer (it failed, or there were no words to send): zooms stay as they were.
   if (!ai) next.zooms = current.edits.zooms.filter((z) => z.origin === "ai" || z.origin === "auto");
   // Record more: what the AI pass made before the new part stays exactly as it was.
@@ -220,8 +230,8 @@ export async function runAiPass(deps: AiPassDeps): Promise<AiOutcome> {
     )(p)),
   );
   const after = history.current;
-  const nCuts = after.edits.cuts.filter((c) => c.origin === "ai").length;
-  const nZooms = after.edits.zooms.filter((z) => z.origin === "ai").length;
+  const nCuts = after.edits.cuts.filter((c) => isAiEdit(c) && isEditIncluded(c)).length;
+  const nZooms = after.edits.zooms.filter((z) => isAiEdit(z) && isEditIncluded(z)).length;
   onStatus({ step: "done", cuts: nCuts, zooms: nZooms, captions: words.length > 0 && settings.kinds.captions });
   return { warnings, words, applied: after !== before };
 }

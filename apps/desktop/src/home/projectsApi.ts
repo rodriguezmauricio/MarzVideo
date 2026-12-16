@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../platform";
+import { desktopVideoImport, type VideoImportApi } from "./videoImport";
 import type { ProjectRow } from "./projectRows";
 import type { ArchiveSettings, StorageStep, StorageView } from "./storageBar";
 
@@ -27,6 +28,7 @@ export interface ProjectsApi {
   recover(dir: string): Promise<void>;
   discard(dir: string): Promise<void>;
   openRecorder(): Promise<void>;
+  videoImport?: VideoImportApi;
   /** A small picture of the recording as a data URL, made once and cached by the app. Browser: none. */
   thumb?(dir: string): Promise<string>;
   /** A stopped recording whose files could not be finished: the sentence for the warning bar. */
@@ -90,6 +92,7 @@ const tauriApi: ProjectsApi = {
     return () => void p.then((u) => u());
   },
   storage: tauriStorage,
+  videoImport: desktopVideoImport,
 };
 
 const MIN = 60_000;

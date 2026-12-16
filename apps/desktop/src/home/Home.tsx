@@ -8,6 +8,8 @@ import { pickStorage } from "../storage/pickStorage";
 import { bannerText, folderName, toRows, type ProjectRow, type RowView } from "./projectRows";
 import { projectsApi, type StorageApi } from "./projectsApi";
 import { ThemeButton } from "./ThemeButton";
+import { ImportBanner } from "./ImportBanner";
+import { useVideoImport, type ImportedVideo } from "./videoImport";
 import { storageBar, type ArchiveSettings, type StorageButtonId, type StorageStep, type StorageView } from "./storageBar";
 
 const NOT_A_PROJECT = "This folder is not a Marz project. Pick a folder that ends in .marz.";
@@ -217,7 +219,7 @@ function RecoverBanner({ row, onRecover, onDiscard }: { row: ProjectRow; onRecov
   );
 }
 
-function HeroButtons({ onNew, onOpen }: { onNew: () => void; onOpen: () => void }) {
+function HeroButtons({ onNew, onOpen, onImport, importing }: { onNew: () => void; onOpen: () => void; onImport?: () => void; importing: boolean }) {
   const recordKey = useHotkey("recordStop");
   return (
     <div className="h-cta">
@@ -225,6 +227,11 @@ function HeroButtons({ onNew, onOpen }: { onNew: () => void; onOpen: () => void 
         <Icon name="dot" size={16} />
         New recording
         <span className="h-hk">{recordKey}</span>
+      </button>
+      <button type="button" className="h-importp" onClick={onImport} disabled={!onImport || importing}
+        title={onImport ? undefined : "Import MP4 in the desktop app"}>
+        <Icon name="down" size={16} turn={180} />
+        Import MP4
       </button>
       <button type="button" className="h-openp" onClick={onOpen}>
         <Icon name="folder" size={16} />
@@ -240,7 +247,13 @@ export function Home() {
   const api = useMemo(projectsApi, []);
   const openProject = useAppStore((s) => s.openProject);
   const openSettings = useAppStore((s) => s.openSettings);
-  const recordKey = useHotkey("recordStop");
+  const importing = useVideoImport((s) => s.status.kind === "picking" || s.status.kind === "running");
+  const openImported = ({ dir }: ImportedVideo) => {
+    // When the user is in another screen, leave the saved import in Recent projects.
+    if (useAppStore.getState().screen === "home") openProject(dir);
+  };
+  const importApi = api.videoImport;
+  const chooseImport = importApi ? () => void useVideoImport.getState().choose(importApi, openImported) : undefined;
   const [raw, setRaw] = useState<ProjectRow[] | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   /** The row whose storage bar is open (one at a time), the archive folder setting, a running step. */
@@ -336,6 +349,8 @@ export function Home() {
   const rows = toRows(raw, new Date());
   const empty = raw.length === 0;
 
+  const heroButtons = <HeroButtons onNew={newRecording} onOpen={() => void openFolder()} onImport={chooseImport} importing={importing} />;
+
   return (
     <div className="home">
       <div className="grid-lines" aria-hidden="true" />
@@ -353,6 +368,7 @@ export function Home() {
         </span>
       </header>
       {warning && <WarningBar text={warning} />}
+      {importApi && <ImportBanner api={importApi} onOpen={openImported} />}
       {empty ? (
         <main className="h-empty">
           <h1 className="h-empty-title">
@@ -360,8 +376,8 @@ export function Home() {
             <br />
             yet.
           </h1>
-          <p className="h-empty-text">Press {recordKey} from anywhere to start. Your recordings appear here, ready to edit.</p>
-          <HeroButtons onNew={newRecording} onOpen={() => void openFolder()} />
+          <p className="h-empty-text">Record or import a video to start editing. Your projects appear here.</p>
+          {heroButtons}
           <div className="h-tracks">
             <div className="h-tracks-head">Every recording is saved as separate tracks</div>
             {TRACKS.map((t) => (
@@ -378,7 +394,7 @@ export function Home() {
             <div className="grid-lines grid-on-paper" aria-hidden="true" />
             <h1 className="h-title">Record once.</h1>
             <p className="h-lede">Screen, camera, mic, computer sound and clicks are kept as separate tracks. Zooms, cuts, layouts, captions and drawings sit on top as edits. Nothing is baked in, so fix and polish afterwards.</p>
-            <HeroButtons onNew={newRecording} onOpen={() => void openFolder()} />
+            {heroButtons}
           </section>
           {banners.map((b) => (
             <RecoverBanner key={b.dir + b.name} row={b} onRecover={() => void recoverAndOpen(b.dir, b.name)} onDiscard={() => void discard(b)} />

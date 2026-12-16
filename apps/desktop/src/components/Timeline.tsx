@@ -1,20 +1,30 @@
-import { useEffect, useRef, useState } from "react";
-import { cameraScenes, cursorSections, drawingStrokes, keyComboLabel, keyItems, partStarts, verticalEdits } from "@marz/format";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { cameraScenes, cursorSections, drawingStrokes, isAiEdit, isEditIncluded, keyComboLabel, keyItems, partStarts, verticalEdits } from "@marz/format";
 import { updateCursorSection, updateKeyItem, updateCut, updateHold, updateScene, updateStroke, updateZoom } from "@marz/timeline";
 import { frameLabels } from "../vertical/VerticalPanels";
 import { aimPathFor } from "../vertical/aimPath";
 import { MIN_US } from "../state/actions";
-import { useEditorStore, type Selection } from "../state/editorStore";
+import { previewProjectFor, useEditorStore, type Selection } from "../state/editorStore";
 import { Icon } from "./Icon";
 import { MicWave, ScreenThumbs } from "./Lanes";
-import { count, mmss } from "./timecode";
+import { count, mmss, mmsst } from "./timecode";
 import { handleWidthPx, MAX_TIMELINE_ZOOM, pxToUs, snapUs, timelineWidthPx, usToPx } from "./timelineMath";
 import { cursorBlockLabel, cutCapLabel, LAYOUT_LABEL, STROKE_LABEL, zoomLabels } from "./zoomLabels";
 import { useCaptionFacts } from "../captions/captionActions";
 import { MAIN_TRACK, packRows, rowGeometry } from "./mainTrack";
+import "../styles/aiReview.css";
 
 /** Roughly how wide a 10px mono label is, to hide labels that would not fit (micro type). */
-const labelPx = (text: string, ai: boolean) => text.length * 7 + (ai ? 26 : 0) + 8;
+const labelPx = (text: string, aiTag?: string) => text.length * 7 + (aiTag ? aiTag.length * 7 + 12 : 0) + 8;
+
+type ReviewState = "included" | "excluded" | "bypassed";
+function reviewState(edit: { origin?: string; disabled?: unknown }, compareAi: boolean): ReviewState | undefined {
+  if (!isAiEdit(edit)) return;
+  if (!isEditIncluded(edit)) return "excluded";
+  return compareAi ? "bypassed" : "included";
+}
+
+const REVIEW_TAGS: Record<ReviewState, string> = { included: "AI", excluded: "AI off", bypassed: "AI bypassed" };
 
 type Kind = "zoom" | "cut" | "layout" | "cursor" | "key" | "drawing" | "frame";
 type Mode = "move" | "start" | "end";
@@ -22,6 +32,8 @@ type Range = { startUs: number; endUs: number };
 type Drag = { kind: Kind; id: string; mode: Mode; startX: number; orig: Range };
 
 const SNAP_PX = 8;
+/** Pointer tools may send a move event during an ordinary click. Do not snap until the block moves. */
+const DRAG_START_PX = 4;
 const TICK_STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300];
 /** Space after the end of the recording (room for the last ruler label) plus the 24px right margin. */
 const TAIL_PX = 32;
@@ -37,17 +49,29 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onToggleLanes: () => void }) {
   const project = useEditorStore((s) => s.project)!;
   const storage = useEditorStore((s) => s.storage)!;
-  const playheadUs = useEditorStore((s) => s.playheadUs);
+  const compareAi = useEditorStore((s) => s.compareAi);
+  const toggleAiComparison = useEditorStore((s) => s.toggleAiComparison);
+  const previewProject = useMemo(() => previewProjectFor(project, compareAi), [project, compareAi]);
   const selection = useEditorStore((s) => s.selection);
   const seek = useEditorStore((s) => s.seek);
   const select = useEditorStore((s) => s.select);
   const apply = useEditorStore((s) => s.apply);
 
+  const reviewList = useRef<HTMLDetailsElement>(null);
+  const closeReviewList = () => {
+    const list = reviewList.current;
+    if (!list) return;
+    list.open = false;
+    list.querySelector("summary")?.focus();
+  };
+  const aiBlocks = useMemo(() => [
+    ...project.edits.cuts.filter(isAiEdit).map((edit) => ({ kind: "cut" as const, edit, label: cutCapLabel(edit) })),
+    ...project.edits.zooms.filter(isAiEdit).map((edit) => ({ kind: "zoom" as const, edit, label: "Zoom" })),
+  ].sort((a, b) => a.edit.startUs - b.edit.startUs), [project.edits.cuts, project.edits.zooms]);
   const trackRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState(800);
   const [zoomFactor, setZoomFactor] = useState(1);
-  const playing = useEditorStore((s) => s.playing);
   type Draft = Range & { kind: Kind; id: string };
   const [draft, setDraftState] = useState<Draft | null>(null);
   // Latest draft in a ref too: pointerup can arrive before React re-renders after the last pointermove.
@@ -83,13 +107,6 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const pps = width / (D / 1e6);
   const x = (us: number) => usToPx(us, pps);
 
-  // While playing, keep the playhead in view when the timeline is zoomed in.
-  useEffect(() => {
-    const el = viewportRef.current;
-    if (!playing || !el) return;
-    const px = usToPx(playheadUs, pps);
-    if (px < el.scrollLeft || px > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = px - el.clientWidth / 3;
-  }, [playheadUs, playing, pps]);
 
   // Ctrl+wheel zooms the timeline. Native listener: React's onWheel is passive and cannot preventDefault.
   useEffect(() => {
@@ -120,7 +137,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   };
 
   const snapTargets = (skip: { kind: Kind; id: string }) => {
-    const t = [0, D, playheadUs];
+    const t = [0, D, useEditorStore.getState().playheadUs];
     for (const z of project.edits.zooms) if (!(skip.kind === "zoom" && skip.id === z.id)) t.push(z.startUs, z.endUs);
     for (const c of project.edits.cuts) if (!(skip.kind === "cut" && skip.id === c.id)) t.push(c.startUs, c.endUs);
     for (const sc of scenes) if (!(skip.kind === "layout" && skip.id === sc.id)) t.push(sc.startUs, sc.endUs);
@@ -131,17 +148,37 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
     return t;
   };
 
+  const reviewProps = (kind: "cut" | "zoom", id: string, state: ReviewState, label: string, range: Range) => ({
+    role: "button",
+    tabIndex: 0,
+    "aria-label": `${label}, AI ${state}, ${mmsst(range.startUs)} to ${mmsst(range.endUs)}`,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      select({ kind, id });
+      useEditorStore.getState().setInspectorTab("edit");
+    },
+  });
+
   const onBlockDown = (e: React.PointerEvent, kind: Kind, id: string, mode: Mode, orig: Range) => {
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     select({ kind, id } as Selection);
+    if ((kind === "cut" || kind === "zoom") && "origin" in orig && orig.origin === "ai") useEditorStore.getState().setInspectorTab("edit");
+    setDraft(null);
     drag.current = { kind, id, mode, startX: e.clientX, orig };
   };
 
   const onBlockMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const dUs = pxToUs(e.clientX - d.startX, pps);
+    const movePx = e.clientX - d.startX;
+    if (Math.abs(movePx) < DRAG_START_PX) {
+      if (draftRef.current) setDraft(null);
+      return;
+    }
+    const dUs = pxToUs(movePx, pps);
     const targets = snapTargets(d);
     const thr = pxToUs(SNAP_PX, pps);
     let s = d.orig.startUs;
@@ -211,14 +248,32 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const rows = expanded ? ROWS.expanded : ROWS.fit;
   const labels = zoomLabels(project.edits.zooms);
   const mic = project.tracks.mic;
+  const audioLabel = project.source.origin === "import" ? "File audio" : "Mic";
+  const report = useEditorStore(s => s.micReport);
+  const audioControl = mic ? (
+    <button type="button" className="tl-open-audio" aria-label={`Open ${audioLabel.toLowerCase()} audio review`}
+      onClick={() => {
+        select(null);
+        useEditorStore.getState().setInspectorTab("edit");
+        requestAnimationFrame(() => {
+          const heading = document.getElementById("project-audio");
+          heading?.focus({ preventScroll: true });
+          heading?.scrollIntoView({ block: "start" });
+        });
+      }}>
+      {audioLabel} <Icon name="layers" size={12} />{report?.gaps.length ? report.gaps.length : ""}
+    </button>
+  ) : audioLabel;
   const sys = project.tracks.system;
   const cam = project.tracks.camera;
   /** A Later lane that this recording fills: computer sound, or the camera. */
   const real = (name: string) =>
     (name === "System audio" && !!sys) || ((name === "Camera" || name === "Layout") && !!cam) || (name === "Captions" && hasWords) || (name === "Drawing" && strokes.length > 0) || (name === "Keys" && keyBlocks.length > 0);
   const nAuto = project.edits.zooms.filter((z) => z.origin === "auto").length;
-  const nOwn = project.edits.zooms.length - nAuto;
-  const nAi = project.edits.zooms.filter((z) => z.origin === "ai").length + project.edits.cuts.filter((c) => c.origin === "ai").length;
+  const nOwn = project.edits.zooms.filter((z) => z.origin !== "auto" && isEditIncluded(z)).length;
+  const nCuts = project.edits.cuts.filter(isEditIncluded).length;
+  const nIncludedAi = aiBlocks.filter(({ edit }) => isEditIncluded(edit)).length;
+  const nExcludedAi = aiBlocks.length - nIncludedAi;
   const words = useEditorStore((s) => s.words);
   const hasWords = words.length > 0;
   const overrides = project.edits.captions?.overrides ?? {};
@@ -248,21 +303,27 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
     const sel = selection?.kind === "cut" && selection.id === c.id;
     const left = x(r.startUs);
     const w = Math.max(4, x(r.endUs - r.startUs));
+    const review = reviewState(c, compareAi);
+    const aiTag = review ? REVIEW_TAGS[review] : undefined;
+    const label = cutCapLabel(c);
     return (
       <div key={c.id}>
-        <div className={`cutband${sel ? " sel" : ""}`} style={{ left, width: w }} />
+        <div className={`cutband${sel ? " sel" : ""}`} data-ai-review={review} style={{ left, width: w }} />
         <div
           data-testid={`cut-${c.id}`}
           onPointerDown={(e) => onBlockDown(e, "cut", c.id, "move", c)}
           onPointerMove={onBlockMove}
           onPointerUp={onBlockUp}
           className="cutcap"
+          data-ai-review={review}
+          title={review ? `${label}, AI ${review}` : label}
+          {...(review && reviewProps("cut", c.id, review, label, c))}
           style={{ left, width: w }}
         >
-          {w >= labelPx(cutCapLabel(c), c.origin === "ai") && (
+          {w >= labelPx(label, aiTag) && (
             <span className="lbl-ai">
-              {cutCapLabel(c)}
-              {c.origin === "ai" && <b className="ai-tag">AI</b>}
+              {label}
+              {aiTag && <b className="ai-tag">{aiTag}</b>}
             </span>
           )}
           {handle("cut", c.id, "start", c, w)}
@@ -273,9 +334,9 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   });
 
   // The Edits track (main track view): every editable block, stacked in rows where they overlap.
-  type MainItem = { kind: Kind; id: string; range: Range; cls: string; label: string; ai?: boolean; color?: string; onDown?: () => void };
+  type MainItem = { kind: Kind; id: string; range: Range; cls: string; label: string; review?: ReviewState; color?: string; onDown?: () => void };
   const mainItems: MainItem[] = [
-    ...project.edits.zooms.map((z): MainItem => ({ kind: "zoom", id: z.id, range: z, cls: z.origin === "auto" ? "blk-sug" : "blk-zoom", label: labels.get(z.id) ?? "Zoom", ai: z.origin === "ai" })),
+    ...project.edits.zooms.map((z): MainItem => ({ kind: "zoom", id: z.id, range: z, cls: z.origin === "auto" ? "blk-sug" : "blk-zoom", label: labels.get(z.id) ?? "Zoom", review: reviewState(z, compareAi) })),
     ...(cam ? scenes.map((sc): MainItem => ({ kind: "layout", id: sc.id, range: sc, cls: `blk-lay${sc.origin === "live" ? " live" : ""}`, label: LAYOUT_LABEL[sc.layout] })) : []),
     ...curSecs.map((cs): MainItem => ({ kind: "cursor", id: cs.id, range: cs, cls: "blk-cur", label: cursorBlockLabel(cs) })),
     ...keyBlocks.map((k): MainItem => ({ kind: "key", id: k.id, range: k, cls: `blk-key${k.hidden ? " hid" : ""}`, label: keyComboLabel(k), onDown: () => seekInto(k) })),
@@ -296,7 +357,8 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
         <div className="lb" style={{ height: rows.ruler }} />
         <div className="lb" style={{ height: rows.screen }}>Screen</div>
         <div className="lb" style={{ height: MAIN_TRACK }}>Edits</div>
-        <div className="lb" style={{ height: rows.mic }}>Mic</div>
+        <div className="lb" style={{ height: rows.mic }}>{audioControl}</div>
+        {sys && <div className="lb lb-pc" style={{ height: rows.mic }}>PC sound</div>}
       </div>
       <div ref={viewportRef} className="tl-scroll">
         <div ref={trackRef} className="tl-tracks" style={{ width: width + TAIL_PX }} {...scrub}>
@@ -312,6 +374,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
               const w = Math.max(4, x(r.endUs - r.startUs));
               const g = rowGeometry(packed.row.get(`${m.kind}:${m.id}`) ?? 0, packed.rows);
               const draw = m.kind === "drawing";
+              const aiTag = m.review ? REVIEW_TAGS[m.review] : undefined;
               return (
                 <div
                   key={`${m.kind}:${m.id}`}
@@ -324,13 +387,15 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                   onPointerUp={onBlockUp}
                   className={`blk ${m.cls}${sel ? " sel" : ""}`}
                   style={{ left: x(r.startUs), width: w, top: g.top, height: g.height, zIndex: sel ? 3 : 2 }}
-                  title={m.label}
+                  title={m.review ? `${m.label}, AI ${m.review}` : m.label}
+                  data-ai-review={m.review}
+                  {...(m.review && reviewProps("zoom", m.id, m.review, m.label, m.range))}
                 >
                   {draw ? <i className={`dot sw-${m.color}`} /> : <i className="g l" />}
-                  {w >= labelPx(m.label, !!m.ai) + (draw ? 24 : 16) && (
+                  {w >= labelPx(m.label, aiTag) + (draw ? 24 : 16) && (
                     <span className="lbl-ai">
                       {m.label}
-                      {m.ai && <b className="ai-tag">AI</b>}
+                      {aiTag && <b className="ai-tag">{aiTag}</b>}
                     </span>
                   )}
                   <i className="g r" />
@@ -343,11 +408,15 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           <div className="tk" style={{ height: rows.mic }}>
             {mic && <MicWave url={storage.fileUrl(mic.file)} offsetUs={mic.offsetUs} widthPx={x(D)} pps={pps} rowH={rows.mic} />}
           </div>
+          {sys && (
+            // The computer's sound under the mic, so a silence cut over game or video sound is easy to see.
+            <div className="tk tk-pc" style={{ height: rows.mic }} data-testid="main-pc-track">
+              <MicWave url={storage.fileUrl(sys.file)} offsetUs={sys.offsetUs} widthPx={x(D)} pps={pps} rowH={rows.mic} />
+            </div>
+          )}
           {cutEls}
           {partEls}
-          <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
-            <i />
-          </div>
+          <Playhead pps={pps} viewportRef={viewportRef} />
         </div>
       </div>
     </div>
@@ -358,6 +427,40 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
       <div className="tl-head">
         <b>Timeline</b>
         <span className="tl-ctl">
+          {aiBlocks.length > 0 && (
+            <details className="ai-review-list" ref={reviewList} onKeyDown={(e) => {
+              if (e.key !== "Escape" || !e.currentTarget.open) return;
+              e.stopPropagation();
+              closeReviewList();
+            }}>
+              <summary className="bx"><Icon name="list" size={13} />Review AI</summary>
+              <ul aria-label="AI cuts and zooms">
+                {aiBlocks.map(({ kind, edit, label }) => (
+                  <li key={kind + ":" + edit.id}>
+                    <button type="button" onClick={() => {
+                      const store = useEditorStore.getState();
+                      store.pause();
+                      seek(edit.startUs);
+                      select({ kind, id: edit.id });
+                      store.setInspectorTab("edit");
+                      closeReviewList();
+                    }}>
+                      <span>{mmsst(edit.startUs)}</span>
+                      <span>{kind === "cut" ? "Cut: " + label : label}</span>
+                      <span>{isEditIncluded(edit) ? "Included" : "Excluded"}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {(aiBlocks.length > 0 || compareAi) && (
+            <button type="button" className="bx ai-review-compare" aria-label="Compare AI" aria-pressed={compareAi}
+              title="Bypass AI cuts and zooms in the preview" onClick={toggleAiComparison}>
+              <Icon name="ai" size={13} />
+              {compareAi ? "AI bypassed" : "Compare AI"}
+            </button>
+          )}
           <span className="bx">Zoom</span>
           <button type="button" className="bx" aria-label="Zoom timeline out" data-tip="Zoom out / Ctrl+wheel"
             onClick={() => zoomBy(1 / 1.5)}>-</button>
@@ -379,9 +482,9 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           <div className="lb" style={{ height: rows.ruler }} />
           <div className="lb" style={{ height: rows.screen }}>Screen</div>
           <div className="lb" style={{ height: rows.mic }}>
-            Mic
+            {audioControl}
             {expanded && mic && (
-              <span className="lb-vol" aria-label="Mic volume">
+              <span className="lb-vol" aria-label={audioLabel + " volume"}>
                 <span><i style={{ width: `${Math.round(Math.min(1, Math.max(0, mic.volume)) * 100)}%` }} /></span>
                 {Math.round(mic.volume * 100)}%
               </span>
@@ -418,6 +521,9 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                 const r = rangeOf("zoom", z.id, z);
                 const sel = selection?.kind === "zoom" && selection.id === z.id;
                 const w = Math.max(4, x(r.endUs - r.startUs));
+                const review = reviewState(z, compareAi);
+                const aiTag = review ? REVIEW_TAGS[review] : undefined;
+                const label = labels.get(z.id) ?? "Zoom";
                 return (
                   <div
                     key={z.id}
@@ -427,12 +533,15 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                     onPointerUp={onBlockUp}
                     className={`blk ${z.origin === "auto" ? "blk-sug" : "blk-zoom"}${sel ? " sel" : ""}`}
                     style={{ left: x(r.startUs), width: w, height: rows.zoom - 12 }}
+                    data-ai-review={review}
+                    title={review ? `${label}, AI ${review}` : label}
+                    {...(review && reviewProps("zoom", z.id, review, label, z))}
                   >
                     <i className="g l" />
-                    {w >= labelPx(labels.get(z.id) ?? "", z.origin === "ai") + 16 && (
+                    {w >= labelPx(label, aiTag) + 16 && (
                       <span className="lbl-ai">
-                        {labels.get(z.id)}
-                        {z.origin === "ai" && <b className="ai-tag">AI</b>}
+                        {label}
+                        {aiTag && <b className="ai-tag">{aiTag}</b>}
                       </span>
                     )}
                     <i className="g r" />
@@ -445,7 +554,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             {vertical && (
               // Smart vertical (DESIGN-SYSTEM.md "Vertical lane"): his Frame blocks, the automatic moves as marks.
               <div className="tk" style={{ height: rows.later }} data-testid="vertical-lane">
-                {aimPathFor(project, events).moves.map((m, i) => (
+                {aimPathFor(previewProject, events).moves.map((m, i) => (
                   <i key={i} className="aim-move" style={{ left: x(m.startUs), width: Math.max(2, x(m.endUs - m.startUs)) }} />
                 ))}
                 {holds.map((h) => {
@@ -465,7 +574,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                       style={{ left: x(r.startUs), width: w, top: pad, height: rows.later - 2 * pad }}
                     >
                       <i className="g l" />
-                      {w >= labelPx(label, false) + 16 && <span>{label}</span>}
+                      {w >= labelPx(label) + 16 && <span>{label}</span>}
                       <i className="g r" />
                       {handle("frame", h.id, "start", h, w)}
                       {handle("frame", h.id, "end", h, w)}
@@ -493,7 +602,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                     style={{ left: x(r.startUs), width: w, top: pad, height: rows.later - 2 * pad }}
                   >
                     <i className="g l" />
-                    {w >= labelPx(label, false) + 16 && <span>{label}</span>}
+                    {w >= labelPx(label) + 16 && <span>{label}</span>}
                     <i className="g r" />
                     {handle("cursor", cs.id, "start", cs, w)}
                     {handle("cursor", cs.id, "end", cs, w)}
@@ -532,7 +641,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                         style={{ left: x(r.startUs), width: w, top: pad, height: rows.later - 2 * pad }}
                       >
                         <i className="g l" />
-                        {w >= labelPx(label, false) + 16 && <span>{label}</span>}
+                        {w >= labelPx(label) + 16 && <span>{label}</span>}
                         <i className="g r" />
                         {handle("layout", sc.id, "start", sc, w)}
                         {handle("layout", sc.id, "end", sc, w)}
@@ -566,7 +675,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                         title={st.text ? `${label}: ${st.text}` : label}
                       >
                         <i className={`dot sw-${st.color}`} />
-                        {w >= labelPx(label, false) + 24 && <span>{label}</span>}
+                        {w >= labelPx(label) + 24 && <span>{label}</span>}
                         <i className="g r" />
                         {handle("drawing", st.id, "start", st, w)}
                         {handle("drawing", st.id, "end", st, w)}
@@ -598,7 +707,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
                         title={label}
                       >
                         <i className="g l" />
-                        {w >= labelPx(label, false) + 16 && <span>{label}</span>}
+                        {w >= labelPx(label) + 16 && <span>{label}</span>}
                         <i className="g r" />
                         {handle("key", k.id, "start", k, w)}
                         {handle("key", k.id, "end", k, w)}
@@ -642,17 +751,15 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             {cutEls}
             {partEls}
 
-            <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
-              <i />
-            </div>
+            <Playhead pps={pps} viewportRef={viewportRef} />
           </div>
         </div>
       </div>
       )}
       <div className="tl-foot">
         <span>
-          {count(nOwn, "zoom")} / {count(project.edits.cuts.length, "cut")} / {nAuto} suggested
-          {nAi > 0 && ` / ${nAi} by AI`}
+          {count(nOwn, "zoom")} / {count(nCuts, "cut")} / {nAuto} suggested
+          {aiBlocks.length > 0 && ` / ${nIncludedAi} by AI`}{nExcludedAi > 0 && ` / ${nExcludedAi} AI off`}
         </span>
         <span>
           {expanded ? (
@@ -669,5 +776,27 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * The playhead alone follows the playing time, so the rest of the timeline (blocks, waves, thumbnails)
+ * does not re-render on every frame. Re-rendering it all each frame made playback stutter on long takes.
+ * While playing, it keeps itself in view when the timeline is zoomed in.
+ */
+function Playhead({ pps, viewportRef }: { pps: number; viewportRef: React.RefObject<HTMLDivElement | null> }) {
+  const playheadUs = useEditorStore((s) => s.playheadUs);
+  const playing = useEditorStore((s) => s.playing);
+  const px = usToPx(playheadUs, pps);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!playing || !el) return;
+    if (px < el.scrollLeft || px > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = px - el.clientWidth / 3;
+  }, [px, playing, viewportRef]);
+  return (
+    // Moved with a transform, so each frame only recomposites the line instead of laying out the track.
+    <div data-testid="playhead" className="ph" style={{ left: 0, transform: `translateX(${px}px)` }}>
+      <i />
+    </div>
   );
 }

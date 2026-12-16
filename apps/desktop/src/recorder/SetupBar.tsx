@@ -4,6 +4,8 @@ import { KEYS_PRIVACY } from "../settings/rows";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChecklistButton, ChecklistPanel } from "../checklist/ChecklistSetup";
 import { Icon } from "../components/Icon";
+import { MicTestPanel } from "./MicTestPanel";
+import { useMicTest } from "./useMicTest";
 import { hotkeyNow, useHotkeys } from "../settings/hotkeyStore";
 import { matchesCombo } from "../settings/hotkeyMap";
 import { NO_FFMPEG, NO_MIC, recorderApi, type BarInfo } from "./recorderApi";
@@ -34,6 +36,9 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
   const [startError, setStartError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   // `?fake&checklist=open` opens the panel for the design check.
+  const [micTestOpen, setMicTestOpen] = useState(false);
+  const micTestChip = useRef<HTMLButtonElement>(null);
+  const micTest = useMicTest(api.micTest);
   const [listOpen, setListOpen] = useState(() => new URLSearchParams(window.location.search).get("checklist") === "open");
   const failed = useRecLive((l) => l.failed);
   const warning = useRecLive((l) => l.warning);
@@ -91,8 +96,23 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
   // "All day" records at 10 fps, so the 30 fps cap never applies there.
   const note = !error && !s.allDay && fpsCapped(size.width, size.height) ? `${FPS_CAPPED}.` : null;
 
+  const dismissMicTest = (restoreFocus = false) => {
+    setMicTestOpen(false);
+    void micTest.cancel();
+    if (restoreFocus) micTestChip.current?.focus();
+  };
+  const toggleMicTest = () => {
+    if (!micId || phase !== "setup") return;
+    if (micTestOpen) dismissMicTest(true);
+    else {
+      setListOpen(false);
+      setMicTestOpen(true);
+    }
+  };
+
   const record = async () => {
-    if (phase !== "setup" || blocked) return;
+    if (phase !== "setup" || blocked || micTest.busy) return;
+    if (micTestOpen) dismissMicTest();
     setPhase("starting");
     setListOpen(false);
     setStartError(null);
@@ -111,16 +131,25 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
   };
   const recordRef = useRef(record);
   recordRef.current = record;
+  const micTestKeys = useRef({ open: micTestOpen, close: dismissMicTest, toggle: toggleMicTest });
+  micTestKeys.current = { open: micTestOpen, close: dismissMicTest, toggle: toggleMicTest };
 
   useEffect(() => api.onRecordRequest(() => void recordRef.current()), [api]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        void api.close();
+        if (micTestKeys.current.open) micTestKeys.current.close(true);
+        else void api.close();
       } else if (matchesCombo(e, hotkeyNow("recordStop"))) {
         e.preventDefault();
         void recordRef.current();
+      } else if (e.code === "KeyM" && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const target = e.target as HTMLElement | null;
+        if (!target?.closest("input,textarea,select,[contenteditable=true]")) {
+          e.preventDefault();
+          micTestKeys.current.toggle();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -143,10 +172,11 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
   }, [api, placed]);
 
   const lit = mics.length ? meterLit(level) : 0;
+  const availableWidth = (api.fake ? window.innerWidth : api.monitor.width / window.devicePixelRatio) - 32;
 
   return (
     <div ref={wrapRef} className={`rb-wrap${placed ? " placed" : ""}`} style={placed ? { top: 704 - top } : undefined}>
-      <div className="rb-stack">
+      <div className="rb-stack rb-setup-stack" style={{ maxWidth: availableWidth }}>
         {error && (
           <div className="rb-err" role="status">
             <Icon name="alert" size={13} />
@@ -159,6 +189,12 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
           </div>
         )}
         {listOpen && phase === "setup" && !s.allDay && <ChecklistPanel close={() => setListOpen(false)} />}
+        {micTestOpen && phase === "setup" && (
+          <MicTestPanel key={micId} micName={mic?.name ?? null} status={micTest.status}
+            onStart={() => { if (micId) void micTest.start(micId); }}
+            onCancel={() => void micTest.cancel()}
+            onClose={() => dismissMicTest(true)} />
+        )}
         {/* A press on the bar's empty parts drags the bar window. */}
         <div ref={barRef} className="rb-bar" onPointerDown={(e) => e.button === 0 && e.target === e.currentTarget && api.dragBar()}>
           <div className="rb-mic">
@@ -169,8 +205,11 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
               <select
                 aria-label="Microphone"
                 value={micId ?? ""}
-                disabled={!mics.length || phase !== "setup"}
-                onChange={(e) => s.update({ micId: e.target.value })}
+                disabled={!mics.length || phase !== "setup" || micTest.busy}
+                onChange={(e) => {
+                  void micTest.cancel();
+                  s.update({ micId: e.target.value });
+                }}
               >
                 {mics.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -245,8 +284,8 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
               <i />
             </i>
           </button>
-          <ChecklistButton open={listOpen && phase === "setup" && !s.allDay} toggle={() => setListOpen(!listOpen)} disabled={phase !== "setup" || s.allDay} />
-          <button type="button" className={`rb-rec${phase === "starting" ? " starting" : ""}`} disabled={phase !== "setup" || blocked} onClick={() => void record()}>
+          <ChecklistButton open={listOpen && phase === "setup" && !s.allDay} toggle={() => { if (micTestOpen) dismissMicTest(); setListOpen(!listOpen); }} disabled={phase !== "setup" || s.allDay} />
+          <button type="button" className={`rb-rec${phase === "starting" ? " starting" : ""}`} disabled={phase !== "setup" || blocked || micTest.busy} onClick={() => void record()}>
             <Icon name="dot" size={16} />
             {phase === "starting" ? "Starting..." : "Record"}
             <span className="hk">{recordKey}</span>
@@ -254,7 +293,14 @@ export function SetupBar({ placed = false }: { placed?: boolean }) {
         </div>
       </div>
       {/* Never wider than the monitor: on a 1280 screen with All day on, the size line wraps under. */}
-      <div className="rb-chips" style={{ maxWidth: (api.fake ? window.innerWidth : api.monitor.width / window.devicePixelRatio) - 32 }}>
+      <div className="rb-chips" style={{ maxWidth: availableWidth }}>
+        <button ref={micTestChip} type="button" className="rb-chip rb-test-chip" aria-expanded={micTestOpen}
+          aria-controls={micTestOpen ? "mic-test-panel" : undefined} aria-keyshortcuts="M"
+          disabled={!micId || phase !== "setup"} title="Test mic / M" onClick={toggleMicTest}>
+          <Icon name="mic" size={13} />
+          Test mic
+          <span className="hk">M</span>
+        </button>
         <div className="rb-chip">
           <Icon name="eyeoff" size={13} />
           Both bars are never captured in the recording

@@ -10,6 +10,9 @@ export type AudioEdits = {
   denoise: boolean;
   /** Bring the exported mix to about -14 LUFS. */
   normalize: boolean;
+  /** Quiet typing: turn the mic down between sentences (transcript speech), so keyboard clicks drop
+   * out. Lives in the same cleaned copy `cache/mic.clean.wav`. Added 2026-12-15, default on. */
+  typing: boolean;
   mic: TrackFade;
   system: TrackFade;
 };
@@ -19,6 +22,7 @@ export type AudioTrackKey = "mic" | "system";
 export const DEFAULT_AUDIO_EDITS: AudioEdits = {
   denoise: true,
   normalize: true,
+  typing: true,
   mic: { fadeInUs: 0, fadeOutUs: 0 },
   system: { fadeInUs: 0, fadeOutUs: 0 },
 };
@@ -41,7 +45,13 @@ export function audioEdits(p: Project): AudioEdits {
   return {
     denoise: bool(a.denoise, DEFAULT_AUDIO_EDITS.denoise),
     normalize: bool(a.normalize, DEFAULT_AUDIO_EDITS.normalize),
+    typing: bool(a.typing, DEFAULT_AUDIO_EDITS.typing),
     mic: fade(a.mic),
     system: fade(a.system),
   };
+}
+
+/** Whether preview and export read the cleaned mic copy: noise removal or quiet typing is on. */
+export function usesCleanMic(a: AudioEdits): boolean {
+  return a.denoise || a.typing;
 }

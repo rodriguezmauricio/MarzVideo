@@ -6,12 +6,19 @@ export type ZoomCandidate = { id: string; startUs: number; endUs: number; rect: 
 
 /** What the AI provider answers, after validation. Word ids are transcript word ids. */
 export type AiResult = {
+  /** Word ranges to cut: false starts, repeated takes, and anything his notes ask to cut. */
   mistakes: Array<{ fromWordId: string; toWordId: string; why: string }>;
   contextFillers: string[];
   zooms: Array<{ candidateId: string; fromWordId: string; toWordId: string }>;
+  /** Word ranges his notes ask to keep: nothing inside is cut, silences included. Missing in
+   * answers from before 2026-12-15. */
+  keeps?: Array<{ fromWordId: string; toWordId: string; why: string }>;
+  /** Shortest pause to cut, in seconds, when his notes name one; null keeps the default. */
+  minSilenceSec?: number | null;
 };
 
-export type EditPassInput = { words: Word[]; sections: Section[]; ruleCuts: CutSpan[]; candidates: ZoomCandidate[] };
+/** `brief`: his notes on how to edit; they win over the default tasks. */
+export type EditPassInput = { words: Word[]; sections: Section[]; ruleCuts: CutSpan[]; candidates: ZoomCandidate[]; brief?: string };
 
 export interface AiProvider {
   name: string;
@@ -34,4 +41,4 @@ export class AiProviderError extends Error {
   }
 }
 
-export const EMPTY_RESULT: AiResult = { mistakes: [], contextFillers: [], zooms: [] };
+export const EMPTY_RESULT: AiResult = { mistakes: [], contextFillers: [], zooms: [], keeps: [], minSilenceSec: null };

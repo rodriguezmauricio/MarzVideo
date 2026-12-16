@@ -18,7 +18,8 @@ use tauri_plugin_dialog::DialogExt;
 const PROJECT_JSON: &str = "project.json";
 const CRASH_MARKER: &str = marz_capture::project::CRASH_MARKER;
 /// Files the editor may read. Raw media is loaded through the asset protocol, not this.
-const READABLE: [&str; 4] = [PROJECT_JSON, "events.jsonl", "transcript.json", crate::archive::STATE_FILE];
+const MIC_DIAGNOSTICS_FILE: &str = marz_capture::mic_timeline::MIC_DIAGNOSTICS_FILE;
+const READABLE: [&str; 5] = [PROJECT_JSON, "events.jsonl", "transcript.json", crate::archive::STATE_FILE, MIC_DIAGNOSTICS_FILE];
 
 /// Folders the page may touch: listed from the projects folder or picked in the dialog.
 #[derive(Default)]
@@ -34,6 +35,8 @@ pub struct ProjectRow {
     pub cuts: usize,
     pub edited_at: u64,
     pub needs_recovery: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
     /// "archived", "rawRemoved" or none (archive.json).
     pub storage: Option<&'static str>,
 }
@@ -99,6 +102,7 @@ pub fn project_row(dir: &Path, ffprobe: Option<&Path>) -> Option<ProjectRow> {
             cuts: 0,
             edited_at: mtime_ms(&dir.join(CRASH_MARKER)),
             needs_recovery: true,
+            imported: false,
             storage: None,
         });
     }
@@ -117,6 +121,7 @@ pub fn project_row(dir: &Path, ffprobe: Option<&Path>) -> Option<ProjectRow> {
         cuts: len("cuts"),
         edited_at: mtime_ms(&file),
         needs_recovery: false,
+        imported: doc["source"]["origin"] == "import",
         storage: crate::archive::ArchiveState::read(dir).label(),
     })
 }
@@ -143,7 +148,7 @@ fn part_file(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("parts/") else { return false };
     let Some((folder, file)) = rest.split_once('/') else { return false };
     let n = folder.strip_suffix(".marz").unwrap_or("");
-    !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0') && ["events.jsonl", "transcript.json"].contains(&file)
+    !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0') && ["events.jsonl", "transcript.json", MIC_DIAGNOSTICS_FILE].contains(&file)
 }
 
 /// The project has `parts` in its `project.json` (Record more).

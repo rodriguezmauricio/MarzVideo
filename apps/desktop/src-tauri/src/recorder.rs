@@ -70,13 +70,19 @@ pub struct Rect {
 
 pub const SCREEN_NOT_FOUND: &str = "Could not find this screen. Move the window to a screen and try again.";
 
-/// Lock order: `meter` before `monitor`. The meter lock is held across stop, start and store so
-/// meter starts never overlap, and `close_all` clears the monitor under it so a start that was
-/// waiting sees the recorder closed and refuses.
+#[derive(Default)]
+struct SetupMeter {
+    desired: Option<Option<String>>,
+    run: Option<meter::Run>,
+}
+
+/// The meter lock serializes device opens and restores. If a method also needs the monitor or
+/// recording slot, it takes the meter lock first. Starting a recording reserves its own slot,
+/// releases that lock, then closes the meter before opening its capture device.
 #[derive(Default)]
 pub struct Recorder {
     monitor: Mutex<Option<RecMonitor>>,
-    meter: Mutex<Option<meter::Run>>,
+    meter: Mutex<SetupMeter>,
     /// Where the overlay takes the mouse.
     hits: Mutex<Hits>,
     /// Bumped on every open and close, so an old hit-test thread ends.
@@ -171,7 +177,10 @@ pub(crate) fn current_monitor(app: &AppHandle) -> Result<RecMonitor, String> {
 
 /// Stop the setup mic meter (the session opens the same device).
 pub(crate) fn stop_meter(app: &AppHandle) {
-    meter::stop(&mut app.state::<Recorder>().meter.lock().unwrap_or_else(|p| p.into_inner()));
+    let state = app.state::<Recorder>();
+    let mut meter = state.meter.lock().unwrap_or_else(|p| p.into_inner());
+    meter.desired = None;
+    meter::stop(&mut meter.run);
 }
 
 /// Clamp `rect` to the recorder's monitor and make it even; the error is a sentence for the bar.
@@ -328,10 +337,12 @@ fn build_windows(app: &AppHandle, mon: &RecMonitor) -> Result<WebviewWindow, Str
 /// window to that stop, so Home never shows while the files are still being finished.
 pub(crate) fn close_all(app: &AppHandle) -> Shutdown {
     crate::recording::set_open(app, false); // before the keys are freed: see `arm_setup_keys`
+    crate::recording::cancel_mic_test(app);
     let state = app.state::<Recorder>();
     {
         let mut meter = state.meter.lock().unwrap_or_else(|p| p.into_inner());
-        meter::stop(&mut meter);
+        meter.desired = None;
+        meter::stop(&mut meter.run);
         if let Ok(mut m) = state.monitor.lock() {
             *m = None;
         }
@@ -546,15 +557,96 @@ mod hits {
 #[tauri::command(async)]
 pub fn start_mic_meter(app: AppHandle, state: State<'_, Recorder>, mic_id: Option<String>) -> Result<(), String> {
     let mut meter = state.meter.lock().map_err(err)?;
-    meter::stop(&mut meter);
-    monitor(&state)?; // closed recorder: no meter
-    *meter = Some(meter::start(app, mic_id)?);
+    monitor(&state)?;
+    meter.desired = Some(mic_id.clone());
+    if crate::recording::setup_mic_idle(&app) {
+        meter::stop(&mut meter.run);
+        meter.run = Some(meter::start(app, mic_id)?);
+    }
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn stop_mic_meter(state: State<'_, Recorder>) {
-    meter::stop(&mut state.meter.lock().unwrap_or_else(|p| p.into_inner()));
+    let mut meter = state.meter.lock().unwrap_or_else(|p| p.into_inner());
+    meter.desired = None;
+    meter::stop(&mut meter.run);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MicTestResult {
+    device_name: String,
+    wav_base64: String,
+    duration_us: i64,
+    peak_dbfs: Option<f64>,
+    rms_dbfs: Option<f64>,
+    quiet: bool,
+    clipped: bool,
+    clipped_samples: usize,
+    device_lost: bool,
+    gaps: Vec<marz_capture::mic_timeline::Padding>,
+}
+
+/// Testing has a lifetime independent from the webview command. The device is joined before this
+/// guard restores the previous meter, and it skips restoration if setup was closed or recording won.
+#[cfg(windows)]
+struct FinishMicTest<'a>(&'a AppHandle);
+
+#[cfg(windows)]
+impl Drop for FinishMicTest<'_> {
+    fn drop(&mut self) {
+        let state = self.0.state::<Recorder>();
+        let mut meter = state.meter.lock().unwrap_or_else(|p| p.into_inner());
+        crate::recording::finish_mic_test(self.0);
+        if crate::recording::setup_mic_idle(self.0) && meter.run.is_none()
+            && let Some(mic_id) = meter.desired.clone()
+        {
+            meter.run = meter::start(self.0.clone(), mic_id).ok();
+        }
+    }
+}
+
+#[tauri::command(async)]
+pub fn start_mic_test(app: AppHandle, window: WebviewWindow, device_id: Option<String>, duration_ms: u64) -> Result<Option<MicTestResult>, String> {
+    if window.label() != BAR {
+        return Err("Open the recorder setup before testing the microphone.".into());
+    }
+    #[cfg(windows)]
+    {
+        use marz_capture::win::mic;
+        if !(mic::MIC_TEST_MIN_MS..=mic::MIC_TEST_MAX_MS).contains(&duration_ms) {
+            return Err("The microphone test must be between two and six seconds.".into());
+        }
+        let state = app.state::<Recorder>();
+        let cancel = crate::recording::begin_mic_test(&app)?;
+        let _finish = FinishMicTest(&app);
+        meter::stop(&mut state.meter.lock().unwrap_or_else(|p| p.into_inner()).run);
+        let _ = app.emit_to(BAR, "recorder://level", 0.0);
+        let sample = mic::test(device_id.as_deref(), duration_ms, &cancel).map_err(err)?;
+        Ok(sample.map(|sample| MicTestResult {
+            device_name: sample.device_name,
+            wav_base64: crate::thumbs::base64(&sample.wav),
+            duration_us: sample.duration_us,
+            peak_dbfs: sample.peak_dbfs,
+            rms_dbfs: sample.rms_dbfs,
+            quiet: sample.quiet,
+            clipped: sample.clipped_samples > 0,
+            clipped_samples: sample.clipped_samples,
+            device_lost: sample.device_lost,
+            gaps: sample.padding,
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, device_id, duration_ms);
+        Err("The microphone test needs Windows.".into())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_mic_test(app: AppHandle, window: WebviewWindow) -> bool {
+    window.label() == BAR && crate::recording::cancel_mic_test(&app)
 }
 
 #[cfg(windows)]

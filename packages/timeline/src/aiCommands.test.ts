@@ -1,4 +1,4 @@
-import { aiEdits, captionEdits, DEFAULT_AI_EDITS, parseProject, type Cut, type Project, type Zoom } from "@marz/format";
+import { aiEdits, captionEdits, DEFAULT_AI_EDITS, isEditIncluded, parseProject, serializeProject, type Cut, type Project, type Zoom } from "@marz/format";
 import { describe, expect, test } from "vitest";
 import {
   addCut,
@@ -7,8 +7,10 @@ import {
   removeCut,
   removeZoom,
   replaceAutoZooms,
+  setAiEditIncluded,
   setAiKinds,
   setAiPace,
+  setAiSettings,
   setCaptionHidden,
   setCaptionText,
   touchedRanges,
@@ -16,6 +18,9 @@ import {
   updateZoom,
 } from "./commands";
 import { History } from "./history";
+import { keptSegments, sourceToOutput } from "./segments";
+import { FULL_RECT, zoomRectAt } from "./zoom";
+import { autoAim } from "./reframe";
 
 const S = 1_000_000;
 const zoom = (id: string, origin: Zoom["origin"], a: number, b: number, extra: Partial<Zoom> = {}): Zoom => ({
@@ -161,6 +166,63 @@ describe("applyAiPass", () => {
   });
 });
 
+describe("AI review", () => {
+  test("excludes one cut and zoom at a time through the ordinary playback and export calculations", () => {
+    const manual = manualCut("manual", 4, 5);
+    const saved = addCut(manual)(applyAiPass(pass([aiCut("a", 1, 3)], [zoom("z", "ai", 10, 12)]), none, meta())(base()));
+    const h = new History(saved);
+    const timing = () => keptSegments(h.current.durationUs, h.current.edits.cuts);
+    expect(sourceToOutput(timing(), 2 * S)).toBeNull();
+
+    h.apply(setAiEditIncluded("cut", "a", false));
+    h.apply(setAiEditIncluded("zoom", "z", false));
+    expect(h.current.edits.cuts).toHaveLength(2);
+    expect(sourceToOutput(timing(), 2 * S)).toBe(2 * S);
+    expect(sourceToOutput(timing(), 4.5 * S)).toBeNull();
+    expect(zoomRectAt(h.current.edits.zooms, 11 * S)).toEqual(FULL_RECT);
+    expect(autoAim([], saved.source, saved.durationUs, h.current.edits.zooms)).toEqual(autoAim([], saved.source, saved.durationUs, []));
+    expect(touchedRanges(saved, h.current)).toEqual([]);
+
+    const reopened = parseProject(JSON.parse(serializeProject(h.current)));
+    expect(isEditIncluded(reopened.edits.cuts[0]!)).toBe(false);
+    expect(isEditIncluded(reopened.edits.zooms[0]!)).toBe(false);
+    expect(reopened.edits.cuts[1]).toEqual(manual);
+    expect(setAiEditIncluded("cut", "manual", false)(reopened)).toBe(reopened);
+
+    h.undo();
+    expect(zoomRectAt(h.current.edits.zooms, 11 * S)).toEqual(saved.edits.zooms[0]!.rect);
+    expect(sourceToOutput(timing(), 2 * S)).toBe(2 * S);
+    h.undo();
+    expect(h.current).toBe(saved);
+    h.redo();
+    expect(sourceToOutput(timing(), 2 * S)).toBe(2 * S);
+  });
+
+  test("remembers exclusions across rebuilds by suggestion identity and lets the owner restore one", () => {
+    const cut = aiCut("a", 1, 3, "w1", "w2");
+    const suggested = zoom("z", "ai", 10, 12, { candidateId: "k1" });
+    let p = applyAiPass(pass([cut], [suggested]), none, meta())(base());
+    p = setAiEditIncluded("cut", "a", false)(p);
+    p = setAiEditIncluded("zoom", "z", false)(p);
+    p = setAiKinds({ ...DEFAULT_AI_EDITS.kinds, zooms: false, silences: false }, pass([]))(p);
+    p = parseProject(JSON.parse(serializeProject(p)));
+    const shifted = aiCut("new-cut-id", 1, 3.2, "w1", "w2");
+    const moved = { ...suggested, id: "new-zoom-id" };
+    p = setAiKinds(DEFAULT_AI_EDITS.kinds, pass([shifted], [moved]))(p);
+    expect(p.edits.cuts[0]).toMatchObject({ id: shifted.id, origin: "ai", disabled: true });
+    expect(p.edits.zooms[0]).toMatchObject({ id: moved.id, origin: "ai", disabled: true });
+    p = setAiPace(200_000, { cuts: [shifted] })(p);
+    expect(isEditIncluded(p.edits.cuts[0]!)).toBe(false);
+    p = setAiEditIncluded("cut", shifted.id, true)(p);
+    p = applyAiPass(pass([shifted], [moved]), none, meta())(p);
+    expect(isEditIncluded(p.edits.cuts[0]!)).toBe(true);
+    expect(isEditIncluded(p.edits.zooms[0]!)).toBe(false);
+    const manual = updateZoom(moved.id, { endUs: 13 * S })(p).edits.zooms[0]!;
+    expect(manual.origin).toBe("manual");
+    expect(isEditIncluded(manual)).toBe(true);
+  });
+});
+
 describe("pace and kinds", () => {
   test("setAiPace swaps only ai cuts and stores the pace", () => {
     let p = applyAiPass(pass([aiCut("a", 1, 3)]), none, meta())(base());
@@ -208,5 +270,17 @@ describe("caption fixes", () => {
   test("caption changes are not counted as touched ranges", () => {
     const a = base();
     expect(touchedRanges(a, setCaptionText("w1", "x")(a))).toEqual([]);
+  });
+});
+
+describe("setAiSettings", () => {
+  test("stores listen and notes as one step, clears notes with undefined", () => {
+    let p = base();
+    p = setAiSettings({ listen: "mic", brief: "keep the demos" }, null)(p);
+    expect(aiEdits(p).listen).toBe("mic");
+    expect(aiEdits(p).brief).toBe("keep the demos");
+    expect(setAiSettings({ listen: "mic" }, null)(p)).toBe(p);
+    p = setAiSettings({ brief: undefined }, null)(p);
+    expect("brief" in aiEdits(p)).toBe(false);
   });
 });

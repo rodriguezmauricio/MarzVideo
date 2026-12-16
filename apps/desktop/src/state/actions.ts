@@ -1,4 +1,4 @@
-import { cameraScenes, cursorKind, cursorSections, type Cut, type Zoom } from "@marz/format";
+import { cameraScenes, cursorKind, cursorSections, hasChecklist, type Cut, type Zoom } from "@marz/format";
 import {
   addCursorSection,
   addCut,
@@ -70,6 +70,11 @@ export function addCursorBlockAtPlayhead(): void {
   const baked = cursorKind(project) === "baked";
   apply(addCursorSection({ id, startUs: playheadUs, endUs: playheadUs + 4_000_000, hide: !baked, clicks: false }));
   if (cursorSections(useEditorStore.getState().project!).some((s) => s.id === id)) select({ kind: "cursor", id });
+}
+
+export function toggleChecklist(): void {
+  const { project, inspectorTab, setInspectorTab } = useEditorStore.getState();
+  if (project && hasChecklist(project)) setInspectorTab(inspectorTab === "checklist" ? "edit" : "checklist");
 }
 
 export function runAutoZoom(): void {

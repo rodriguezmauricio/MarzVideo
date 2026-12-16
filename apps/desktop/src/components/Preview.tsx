@@ -2,19 +2,20 @@ import { useEffect, useMemo, useRef } from "react";
 import { drawKeysAt } from "../keys/keysDraw";
 import { canvasMeasure, captionLayout, cameraLayerFor, cameraMediaUs, drawCaptions, drawFrame, frameAt, layoutAt, staticLayout, strokesAt, type CaptionStyle, type VisibleStroke } from "@marz/compositor";
 import { keptSegments, outputDurationUs, outputToSource, sourceToOutput, strokeAtPoint, trackGain } from "@marz/timeline";
-import { audioEdits, cameraEdits, captionStyleFor, drawingStrokes, type Project } from "@marz/format";
+import { audioEdits, cameraEdits, captionStyleFor, drawingStrokes, isEditIncluded, type Project } from "@marz/format";
 import { addHold, updateHold } from "@marz/timeline";
 import { VERTICAL_SIZE, type Box } from "@marz/compositor";
 import { drawVertical } from "../vertical/drawVertical";
 import { aimFrameAt, HOLD_LEN_US } from "../vertical/verticalActions";
-import { ensureCleanMic, previewMicFile, useCleanMic } from "../audio/cleanMic";
+import { cleanKey, cleanOpts, ensureCleanMic, previewMicFile, useCleanMic } from "../audio/cleanMic";
+import { usesCleanMic } from "@marz/format";
 import { useAppStore } from "../state/appStore";
 import { captionBlocks, captionStyle, loadCaptionFont } from "../ai/captionStyle";
-import { useEditorStore } from "../state/editorStore";
-import { audioStep, mediaTimeUs, nextPlaybackTime, playbackEnded, sourceTimeUs, startTimeForPlay } from "../playback/clock";
+import { previewProjectFor, useEditorStore } from "../state/editorStore";
+import { audioStep, mediaTimeUs, playbackEnded, playbackTarget, smoothPlayhead, sourceTimeUs, startTimeForPlay } from "../playback/clock";
 import { readFirstFrameUs } from "../playback/firstFrame";
 import { screenErrorText } from "../playback/screenError";
-import { mmss } from "./timecode";
+import { mmsst } from "./timecode";
 import { tokenColors } from "./cameraColors";
 import { useBackgroundImage } from "../background/backgroundImage";
 import { ZoomOverlay } from "./ZoomOverlay";
@@ -59,14 +60,16 @@ const CAMERA_SEEK_S = 0.25;
 const CAMERA_LOCK_S = 0.012;
 
 export function Preview() {
-  const project = useEditorStore((s) => s.project)!;
+  const saved = useEditorStore((s) => s.project)!;
+  const compareAi = useEditorStore((s) => s.compareAi);
+  const project = useMemo(() => previewProjectFor(saved, compareAi), [saved, compareAi]);
   const storage = useEditorStore((s) => s.storage)!;
   const playing = useEditorStore((s) => s.playing);
   const seekRequest = useEditorStore((s) => s.seekRequest);
   const selection = useEditorStore((s) => s.selection);
   const selectedZoom = selection?.kind === "zoom" ? project.edits.zooms.find((z) => z.id === selection.id) : undefined;
   // While a zoom is selected (and not playing) show the full frame so its area can be edited on the canvas.
-  const editingZoom = selectedZoom && !playing ? selectedZoom : undefined;
+  const editingZoom = selectedZoom && !playing && !compareAi ? selectedZoom : undefined;
   const selectedStroke = selection?.kind === "drawing" ? drawingStrokes(project).find((s) => s.id === selection.id) : undefined;
   const editingStroke = selectedStroke && !playing ? selectedStroke : undefined;
   const hasStrokes = drawingStrokes(project).length > 0;
@@ -98,10 +101,14 @@ export function Preview() {
   const dir = useAppStore((s) => s.dir);
   const audio = audioEdits(project);
   const clean = useCleanMic((s) => s.state);
-  const micFile = mic ? previewMicFile(clean, dir, mic.file, audio.denoise) : null;
+  const cleanOn = usesCleanMic(audio);
+  const words = useEditorStore((s) => s.words);
+  const opts = useMemo(() => cleanOpts(project, words), [project.tracks.mic?.offsetUs, audio.denoise, audio.typing, words]);
+  const key = cleanKey(opts);
+  const micFile = mic ? previewMicFile(clean, dir, mic.file, cleanOn) : null;
   useEffect(() => {
-    if (dir && mic && audio.denoise) void ensureCleanMic(dir, mic.file);
-  }, [dir, mic?.file, audio.denoise]);
+    if (dir && mic && cleanOn) void ensureCleanMic(dir, mic.file, opts);
+  }, [dir, mic?.file, cleanOn, key]);
 
   /** Volume, mute and fades of each track at source time `srcUs` (output time for the fades), the
    *  same envelope the export's `afade` applies. The element volume caps at 100%. */
@@ -122,7 +129,6 @@ export function Preview() {
     }
   };
 
-  const words = useEditorStore((s) => s.words);
   const vertical = useEditorStore((s) => s.verticalPreview);
   // The vertical preview always shows the vertical preset's caption style.
   const preset = useEditorStore((s) => (s.verticalPreview ? "vertical" : s.captionPreset));
@@ -330,7 +336,9 @@ export function Preview() {
     if (hit) useEditorStore.getState().select({ kind: "drawing", id: hit.id });
     else if (selection?.kind === "drawing" || selection?.kind === "camera") useEditorStore.getState().select(null);
   };
-  const playheadUs = useEditorStore((s) => s.playheadUs);
+  // Only needed while paused (the bubble and stroke handles); reading it while playing re-rendered the
+  // whole preview on every frame.
+  const playheadUs = useEditorStore((s) => (s.playing ? -1 : s.playheadUs));
   const events = useEditorStore((s) => s.events);
   const camBubble = selection?.kind === "camera" && !playing && !vertical && !editingZoom ? restingBubble(project, playheadUs) : null;
   const strokeMap = editingStroke && !vertical ? frameAt(project, events, playheadUs, layoutAt(project, playheadUs, project.output).screen) : null;
@@ -377,7 +385,10 @@ export function Preview() {
       video.pause();
       camRef.current?.pause();
       if (camRef.current) camRef.current.playbackRate = 1;
-      for (const [audio] of audios()) audio.pause();
+      for (const [audio] of audios()) {
+        audio.pause();
+        audio.playbackRate = 1;
+      }
       return;
     }
 
@@ -393,19 +404,25 @@ export function Preview() {
     if (camRef.current && cam) void camRef.current.play().catch(() => {});
 
     let raf = 0;
-    const loop = () => {
+    // The playhead's own clock: the video time is read at a slightly different moment each frame, so
+    // used as is the playhead stepped unevenly (shook when zoomed in). It runs on the frame clock and is
+    // pulled gently toward the video; a jump (cut, seek, stall) moves it at once.
+    let shown: { us: number; t: number } | null = null;
+    const loop = (t: number) => {
       const srcUs = sourceTimeUs(live.current.project, Math.round(video.currentTime * 1e6), firstFrame.current);
       if (playbackEnded(live.current.segs, srcUs, video.ended)) {
         useEditorStore.getState().pause();
         useEditorStore.getState().seek(live.current.project.durationUs);
         return;
       }
-      const next = nextPlaybackTime(live.current.segs, srcUs) ?? srcUs;
+      // While a seek is under way the video time is not settled yet: draw, but do not seek again.
+      const next = video.seeking ? srcUs : playbackTarget(live.current.segs, srcUs) ?? srcUs;
       if (next !== srcUs) seekMedia(next);
       for (const [audio, track] of audios()) {
-        const step = audioStep({ wantS: (next - track.offsetUs) / 1e6, currentS: audio.currentTime, paused: audio.paused, ended: audio.ended, videoPaused: video.paused });
+        const step = audioStep({ wantS: (next - track.offsetUs) / 1e6, currentS: audio.currentTime, paused: audio.paused, ended: audio.ended, videoPaused: video.paused, seeking: audio.seeking, videoWaiting: video.seeking || video.readyState < 3 });
         if (step.pause) audio.pause();
         if (step.seekS !== undefined) audio.currentTime = step.seekS;
+        if (step.rate !== undefined && audio.playbackRate !== step.rate) audio.playbackRate = step.rate;
         if (step.play) void audio.play().catch(() => {});
       }
       const cv = camRef.current;
@@ -417,7 +434,7 @@ export function Preview() {
         else cv.playbackRate = Math.abs(gap) <= CAMERA_LOCK_S ? 1 : gap > 0 ? 1.1 : 0.9;
       }
       applyGains(next);
-      useEditorStore.getState().tick(next);
+      useEditorStore.getState().tick(Math.round((shown = smoothPlayhead(shown, next, t, video.seeking || video.readyState < 3)).us));
       draw();
       raf = requestAnimationFrame(loop);
     };
@@ -444,7 +461,7 @@ export function Preview() {
     return () => el.removeEventListener("loadedmetadata", at);
   }, [micFile]);
 
-  const selectedCut = selection?.kind === "cut" ? project.edits.cuts.find((c) => c.id === selection.id) : undefined;
+  const selectedCut = selection?.kind === "cut" ? project.edits.cuts.find((c) => c.id === selection.id && isEditIncluded(c)) : undefined;
   const selectedFrame = selection?.kind === "frame";
   /** Drag the window in the Aim view: the selected Frame block (or a new one at the playhead) follows. */
   const onAimDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -476,7 +493,7 @@ export function Preview() {
     el.addEventListener("pointercancel", up);
   };
 
-  const caption = vertical
+  const caption = compareAi ? "Preview without AI cuts and zooms" : vertical
     ? selectedFrame
       ? "Drag the frame to aim this block"
       : "Vertical picture. Drag the frame to hold it here"
@@ -514,7 +531,7 @@ export function Preview() {
           <>
             <div className="pv-cut" data-testid="preview-cut" />
             <div className="pv-chip">
-              Cut {mmss(selectedCut.startUs)} to {mmss(selectedCut.endUs)}. Removed from export
+              Cut {mmsst(selectedCut.startUs)} to {mmsst(selectedCut.endUs)}. Removed from export
             </div>
           </>
         )}

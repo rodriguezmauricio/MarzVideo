@@ -1,8 +1,12 @@
 import type { Word } from "@marz/format";
 import type { AiResult, EditPassInput } from "./types";
 
-/** More than this share of the spoken words cut by the AI means the answer is wrong. */
+/** More than this share of the spoken words cut by the AI means the answer is wrong. With notes he
+ * may ask for a short cut of a long take, so the limit is higher then. */
 const MAX_CUT_SHARE = 0.5;
+const MAX_CUT_SHARE_WITH_NOTES = 0.9;
+/** A pause limit from the notes is kept between these (seconds). */
+const MIN_SILENCE_RANGE: [number, number] = [0.2, 30];
 
 export const BAD_RESULT = "AI result looked wrong. Mistakes and AI zooms were skipped.";
 
@@ -50,9 +54,22 @@ export function validateResult(raw: unknown, input: EditPassInput): AiResult | {
     zooms.push({ candidateId: z.candidateId, fromWordId: z.fromWordId, toWordId: z.toWordId });
   }
 
+  const keeps: NonNullable<AiResult["keeps"]> = [];
+  for (const k of arr(r.keeps).map(obj)) {
+    if (!str(k.fromWordId) || !str(k.toWordId)) continue;
+    const a = index.get(k.fromWordId);
+    const b = index.get(k.toWordId);
+    if (a === undefined || b === undefined || a > b) continue;
+    keeps.push({ fromWordId: k.fromWordId, toWordId: k.toWordId, why: str(k.why) ? k.why.slice(0, 80) : "" });
+  }
+
+  const n = typeof r.minSilenceSec === "number" && Number.isFinite(r.minSilenceSec) ? r.minSilenceSec : null;
+  const minSilenceSec = n === null ? null : Math.min(MIN_SILENCE_RANGE[1], Math.max(MIN_SILENCE_RANGE[0], n));
+
   const cutWords = taken.reduce((s, [a, b]) => s + b - a + 1, 0) + contextFillers.length;
-  if (input.words.length > 0 && cutWords > input.words.length * MAX_CUT_SHARE) return { refused: BAD_RESULT };
-  return { mistakes, contextFillers, zooms };
+  const share = input.brief?.trim() ? MAX_CUT_SHARE_WITH_NOTES : MAX_CUT_SHARE;
+  if (input.words.length > 0 && cutWords > input.words.length * share) return { refused: BAD_RESULT };
+  return { mistakes, contextFillers, zooms, keeps, minSilenceSec };
 }
 
 /** Word order for merging chunk answers. */
@@ -63,8 +80,13 @@ const orderOf = (words: Word[]) => new Map(words.map((w, i) => [w.id, i]));
 export function mergeResults(results: AiResult[], words: Word[]): AiResult {
   const at = orderOf(words);
   const pos = (id: string) => at.get(id) ?? -1;
-  const out: AiResult = { mistakes: [], contextFillers: [], zooms: [] };
+  const out: AiResult = { mistakes: [], contextFillers: [], zooms: [], keeps: [], minSilenceSec: null };
   for (const r of results) {
+    for (const k of r.keeps ?? []) {
+      if (out.keeps!.some((x) => x.fromWordId === k.fromWordId && x.toWordId === k.toWordId)) continue;
+      out.keeps!.push(k);
+    }
+    if (out.minSilenceSec == null && r.minSilenceSec != null) out.minSilenceSec = r.minSilenceSec;
     for (const m of r.mistakes) {
       const a = pos(m.fromWordId);
       const b = pos(m.toWordId);

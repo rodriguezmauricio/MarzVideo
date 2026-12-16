@@ -74,6 +74,7 @@ MyRecording.marz/
   events.jsonl     input events (recorder-owned, append-only)
   screen.mp4       fragmented MP4, H.264, constant frame rate
   mic.wav          48 kHz PCM
+  mic.diagnostics.json optional evidence for inserted microphone silence in a newly stopped regular take
   mic.opus         instead of mic.wav in a closed "All day" part (2026-11-29): Ogg Opus, mono, 48 kbps, same
                    timing (pre-skip). `tracks.mic.file` names whichever the take has; readers use that field.
                    "All day" parts also have a smaller screen.mp4 (fits 1280 x 720, 10 fps) than `source`, like a
@@ -158,6 +159,12 @@ bubble sits in `corner` (which still picks the side column's side). Older builds
 - `edits.ai` (optional): `{ "paceUs": 300000, "kinds": { "silences", "fillers", "mistakes", "zooms", "captions" },
   "rejected": [ { "kind": "cut", "reason", "fromWordId", "toWordId" } | { "kind": "zoom", "candidateId" } ],
   "lastRun": { "at", "provider", "model", "languages" }, "lastResult": { "mistakes", "contextFillers", "zooms" } }`.
+  Added 2026-12-15 (his ask: the AI must hear the computer sound and follow his direction): optional `"listen": "mic" | "both"`
+  (what counts as sound for silence cuts; missing = "both", mic and computer sound), optional `"brief"` (his notes, sent to the
+  AI), `lastResult` may hold `"keeps"` (word ranges never cut) and `"minSilenceSec"`, and an AI cut may carry `"why"` (a few
+  words). Older builds keep these on save.
+- Imported video: optional `source.origin: "import"` marks a managed MP4 project. Its original mixed audio, when present, uses the editor audio track container with denoise off on first open. There is no separate system or microphone track in an imported mix, and older projects without the marker still behave as recordings.
+- AI review: cuts and zooms with `origin: "ai"` can carry optional `disabled: true`. They remain editable project items and have no effect on saved playback, captions or export while excluded. Absence means included. Optional `edits.ai.excludedEditKeys` remembers stable, kind-prefixed edit IDs through reruns and kind changes. Comparison is transient editor state.
 - Smart vertical (2026-11-19, owner's overnight pre-approval; design `2026-11-19-smart-vertical-design.md`): `edits.vertical`
   (optional) `{ "framing": "follow" | "fit", "cameraSlot": "top" | "bottom", "holds": [ { "id", "startUs", "endUs", "x" } ] }`.
   Missing = follow, slot from the camera corner, no holds; unknown values read as the default and are kept on save. `x` is the
@@ -186,6 +193,26 @@ the `mic.wav` and filter that made it; a mismatch means it is made again). Raw t
 
 **Coordinates:** in events, pixels in the captured source frame (origin top-left). In edits,
 normalized 0–1 relative to the source frame, so edits survive resolution/proxy changes.
+
+### Microphone evidence
+
+A regular take with a microphone can include `mic.diagnostics.json`. Its version 1 fields are
+`sampleRate`, `frames` (final WAV frame count), `offsetUs`, `deviceLost`, and `padding`.
+Each padding interval gives `startFrame` and `endFrame` in the final WAV and `startUs` and
+`endUs` on that take's clock, all half-open. `kind: "gap"` is silence inserted between packets.
+`kind: "tail"` is silence appended when finishing the file. The sidecar records inserted audio
+only. A gap does not identify a microphone or driver fault, and silence captured from the
+microphone is not an inserted gap. Earlier projects, imports and All day takes can lack this file.
+
+### Imported MP4 projects
+
+An imported MP4 produces a regular managed v1 project without modifying the selected file. The
+project stores video-only H.264 in `screen.mp4` and, when there is an audio stream, uses the mixed
+audio in `mic.wav` for playback and transcription. Both tracks share the same starting clock.
+When an audio track extends beyond the picture, the video holds its boundary frame.
+`source.origin: "import"` distinguishes imported projects on Home. Imported video has
+`source.cursor: "baked"`, a header-only event log, and mic noise removal off by default.
+Importing does not start AI editing. A cancelled or failed import does not publish a project.
 
 ### `events.jsonl` — one JSON object per line
 
@@ -308,3 +335,8 @@ Steps 1–3 and 4 can run in parallel.
 
 Component structure, state shape, test layout, exact easing curves, timeline visuals (pending the
 separate visual design pass in the product spec, section 14).
+
+- 2026-12-15: optional `edits.audio.typing` (boolean, default true when missing). Quiet typing: the cleaned
+  mic copy `cache/mic.clean.wav` is turned down by 30 dB between sentences (transcript words padded 250 ms
+  before and 400 ms after; gaps under 0.5 s kept), so keyboard clicks drop out. No transcript means no gate.
+  `mic.wav` is never touched; preview and export read the copy when `denoise` or `typing` is on.

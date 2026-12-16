@@ -46,6 +46,25 @@
   --ruler-h: 28px;
   --gutter-w: 216px;      /* timeline label gutter; tracks start at x = 240 */
   --pps: 7.3;             /* timeline pixels per second at Fit (160 s = 1168 px) */
+
+  /* Studio look (his pick 2026-12-15, docs/design/studio/STUDIO.md): graphite ground, calm panels,
+     sentence case Familjen Grotesk, small radius. Studio rules in studio.css read only these. */
+  --st-ground: #121211;
+  --st-panel: #1a1a18;
+  --st-raise: #232320;
+  --st-text: #eceae4;
+  --st-mute: #9a988f;
+  --st-faint: #6b6962;
+  --st-line: rgba(236, 234, 228, 0.1);
+  --st-line2: rgba(236, 234, 228, 0.18);
+  --st-pc: #6fb7ff;                  /* computer sound */
+  --st-pc-bg: rgba(111, 183, 255, 0.14);
+  --st-cut-bg: rgba(224, 53, 43, 0.16);
+  --st-cut-line: rgba(224, 53, 43, 0.6);
+  --st-cut-text: #ff8a80;
+  --r: 6px;
+  --r-sm: 4px;
+  --r-pill: 999px;
 }
 
 /* Light theme (DESIGN-SYSTEM.md section 3 "Light theme"). Set by src/theme.ts as <html data-theme="light">.
@@ -65,6 +84,20 @@
   --later: #8a887f;                  /* 2.9:1 on paper, as later on ink */
   --thumb-line: #b5b3ab;
   --wave: #5a5953;                   /* 5.8:1 on paper */
+  /* Studio editor look (docs/design/studio/STUDIO.md), light */
+  --st-ground: #ecebe6;
+  --st-panel: #f6f5f1;
+  --st-raise: #e2e0d9;
+  --st-text: #141413;
+  --st-mute: #55534d;                /* 6.9:1 on the panel */
+  --st-faint: #7d7b74;
+  --st-line: rgba(20, 20, 19, 0.1);
+  --st-line2: rgba(20, 20, 19, 0.2);
+  --st-pc: #1f6fc2;
+  --st-pc-bg: rgba(31, 111, 194, 0.12);
+  --st-cut-bg: rgba(224, 53, 43, 0.12);
+  --st-cut-line: rgba(196, 40, 30, 0.6);
+  --st-cut-text: #b42318;
   color-scheme: light;
 }
 

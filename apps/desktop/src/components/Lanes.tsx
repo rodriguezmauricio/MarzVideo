@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PEAKS_PER_SECOND as PEAK_BUCKETS_PER_S, readWavPeaks } from "../audio/wavPeaks";
 
 /** How many still frames are grabbed for the Screen lane, at most. Thumbs reuse the nearest one. */
 const MAX_FRAMES = 60;
@@ -71,17 +72,24 @@ export function ScreenThumbs(props: { url: string; durationUs: number; widthPx: 
   return <>{thumbs}</>;
 }
 
-const PEAK_BUCKETS_PER_S = 100;
-
 /** Peak level per 10 ms of the mic track (raw file is only read), 0..1. */
 function usePeaks(url: string | undefined): Float32Array | null {
   const [peaks, setPeaks] = useState<Float32Array | null>(null);
   useEffect(() => {
+    setPeaks(null);
     if (!url) return;
+    const controller = new AbortController();
     let cancelled = false;
     (async () => {
       try {
-        const buf = await (await fetch(url)).arrayBuffer();
+        if (/\.wav(?:[?#]|$)/i.test(url)) {
+          const pcmPeaks = await readWavPeaks(url, controller.signal);
+          if (pcmPeaks) {
+            if (!cancelled) setPeaks(pcmPeaks);
+            return;
+          }
+        }
+        const buf = await (await fetch(url, { signal: controller.signal })).arrayBuffer();
         const ctx = new OfflineAudioContext(1, 1, 44100);
         const audio = await ctx.decodeAudioData(buf);
         const data = audio.getChannelData(0);
@@ -102,6 +110,7 @@ function usePeaks(url: string | undefined): Float32Array | null {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [url]);
   return peaks;

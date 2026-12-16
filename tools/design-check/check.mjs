@@ -12,7 +12,7 @@ const SKIP_FILE = (p) => /tokens\.css$/.test(p) || /\.test\.tsx?$/.test(p);
 
 const COLORS = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black";
 const RULES = [
-  ["no-radius", /border-radius\s*:\s*(?!0\b)|\brounded(-[a-z0-9]+)?\b/, "Rounded corners are banned (radius is 0)."],
+  ["no-radius", /border-radius\s*:(?!\s*(?:0\b|var\(--r))|\brounded(-[a-z0-9]+)?\b/, "Radius only through the Studio tokens --r, --r-sm, --r-pill (docs/design/studio/STUDIO.md)."],
   ["no-shadow", /box-shadow\s*:|drop-shadow|\bshadow(-[a-z0-9]+)?\b/, "Shadows are banned (only the zoom dim and selection ring, which need an ignore comment)."],
   ["no-blur", /backdrop-|\bblur(-[a-z0-9]+)?\b|filter\s*:\s*blur/, "Blur and glass are banned."],
   ["no-gradient", /gradient\(|\bbg-gradient|from-|via-|to-\[/, "Gradients are banned except grid lines and cut hatching (use an ignore comment)."],
@@ -75,7 +75,7 @@ try {
   if (!light.size) problems.push('tokens.css: the :root[data-theme="light"] block is missing.');
   // Colour tokens that are the same in both themes on purpose (DESIGN-SYSTEM.md "Light theme").
   const FIXED = new Set(["--accent", "--accent-ink", "--rec", "--rec-ink", "--dim", "--dim-rec"]);
-  const NOT_COLOUR = /^--(brand-|font-|margin|col-pitch|strip-h|row-h|ruler-h|gutter-w|pps)/;
+  const NOT_COLOUR = /^--(brand-|font-|margin|col-pitch|strip-h|row-h|ruler-h|gutter-w|pps|r$|r-sm$|r-pill$)/;
   for (const n of dark) {
     if (NOT_COLOUR.test(n) || FIXED.has(n)) continue;
     if (!light.has(n)) problems.push(`tokens.css: ${n} is not redefined in the light theme block (or add it to FIXED in tools/design-check/check.mjs with a reason).`);

@@ -3,6 +3,7 @@
 
 pub mod args;
 pub mod clean;
+pub mod quiet;
 pub mod loudness;
 pub mod process;
 pub mod tools;

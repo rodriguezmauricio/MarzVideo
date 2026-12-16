@@ -1,4 +1,4 @@
-import { audioEdits, TARGET_LUFS, type Project } from "@marz/format";
+import { audioEdits, TARGET_LUFS, usesCleanMic, type Project } from "@marz/format";
 import { keptSegments, outputDurationUs } from "@marz/timeline";
 import type { Codec, ExportPreset } from "./presets";
 
@@ -77,7 +77,7 @@ export function buildExportJob(opts: { project: Project; preset: ExportPreset; p
       srcEndUs: Math.round(s.srcEndUs),
       outStartUs: Math.round(s.outStartUs),
     })),
-    mic: mic ? track(mic, audio.mic, audio.denoise && !!opts.cleanMic) : null,
+    mic: mic ? track(mic, audio.mic, usesCleanMic(audio) && !!opts.cleanMic) : null,
     system: sys ? track(sys, audio.system, false) : null,
     outputDurationUs: Math.round(outputDurationUs(segs)),
     ...(audio.normalize ? { normalize: { targetLufs: TARGET_LUFS } } : {}),

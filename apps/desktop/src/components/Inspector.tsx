@@ -6,12 +6,14 @@ import { ChecklistPanel } from "../checklist/ChecklistPanel";
 import { CursorBlock, CursorInspector } from "./CursorPanel";
 import { KeysBlock, KeysInspector } from "./KeysPanel";
 import { useEffect, useState } from "react";
-import { aiEdits, BORDER_COLOR_NAMES, cursorKind, cursorSections, keyItems, drawingStrokes, STROKE_COLORS, strokeWidths, type Stroke, type StrokeColor, cameraBorder, cameraEdits, cameraScenes, captionEdits, LAYOUT_KINDS, PIP_CORNERS, PIP_SIZES, type BorderColor, type Corner, type Cut, type PipShape, type Project, type Scene, type Word, type Zoom } from "@marz/format";
-import { setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
-import { setKind, setPace } from "../ai/aiActions";
+import { aiEdits, isAiEdit, isEditIncluded, BORDER_COLOR_NAMES, cursorKind, cursorSections, keyItems, drawingStrokes, STROKE_COLORS, strokeWidths, type Stroke, type StrokeColor, cameraBorder, cameraEdits, cameraScenes, captionEdits, LAYOUT_KINDS, PIP_CORNERS, PIP_SIZES, type BorderColor, type Corner, type Cut, type PipShape, type Project, type Scene, type Word, type Zoom } from "@marz/format";
+import { setAiEditIncluded, setCaptionHidden, setCaptionText, updateCamera, updateCut, updateScene, updateStroke, updateZoom, type StrokePatch } from "@marz/timeline";
+import { setBrief, setKind, setListen, setPace } from "../ai/aiActions";
 import { CaptionsBlock } from "../captions/CaptionsBlock";
 import { setCaptionStartAt, useCaptionFacts, wordCaptionState } from "../captions/captionActions";
 import { TranscriptPanel } from "../captions/TranscriptPanel";
+import { ReviewQueue } from "../ai/ReviewQueue";
+import { startAiPass } from "../ai/aiActions";
 import { deleteSelection, MIN_US } from "../state/actions";
 import { useEditorStore } from "../state/editorStore";
 import { Icon } from "./Icon";
@@ -71,6 +73,7 @@ function ZoomInspector({ zoom, title, durationUs }: { zoom: Zoom; title: string;
         <h2 className="insp-title">{title}</h2>
         <span className={`badge ${badge.cls}`}>{badge.text}</span>
       </div>
+      {isAiEdit(zoom) && <AiInclusion kind="zoom" edit={zoom} />}
       <div className="cells">
         <Cell label="Start" text={mmsst(zoom.startUs)}
           onCommit={(us) => patch({ startUs: Math.max(0, Math.min(us, zoom.endUs - MIN_US)) })} />
@@ -123,10 +126,11 @@ function CutInspector({ cut, durationUs }: { cut: Cut; durationUs: number }) {
       <div className="insp-head">
         <h2 className="insp-title">Cut</h2>
         <span className="badges">
-          {cut.origin === "ai" && <span className="badge badge-ai">AI</span>}
-          <span className="badge badge-cut">Removed</span>
+          {isAiEdit(cut) && <span className="badge badge-ai">AI</span>}
+          <span className={isEditIncluded(cut) ? "badge badge-cut" : "badge badge-manual"}>{isEditIncluded(cut) ? "Removed" : "Kept"}</span>
         </span>
       </div>
+      {isAiEdit(cut) && <AiInclusion kind="cut" edit={cut} />}
       <div className="cells">
         <Cell label="Start" text={mmsst(cut.startUs)}
           onCommit={(us) => patch({ startUs: Math.max(0, Math.min(us, cut.endUs - MIN_US)) })} />
@@ -138,15 +142,32 @@ function CutInspector({ cut, durationUs }: { cut: Cut; durationUs: number }) {
         <span>{seconds1(cut.endUs - cut.startUs)}</span>
       </div>
       {cut.origin === "ai" && (
-        <p className="insp-note">Cut by AI: {cutCapLabel(cut)}. Delete it and the next AI pass leaves this part alone.</p>
+        <p className="insp-note">
+          Cut by AI: {cutCapLabel(cut)}
+          {cut.why ? ` (${cut.why})` : ""}. Delete it and the next AI pass leaves this part alone.
+        </p>
       )}
-      <p className="insp-note">The original recording is untouched. Delete the cut to bring this part back.</p>
+      {!isAiEdit(cut) && <p className="insp-note">The original recording is untouched. Delete the cut to bring this part back.</p>}
       <div className="btns">
         <button type="button" className="fb fb-line" onClick={deleteSelection}>
           <Icon name="trash" size={14} />
           Delete cut
         </button>
       </div>
+    </>
+  );
+}
+
+function AiInclusion({ kind, edit }: { kind: "cut" | "zoom"; edit: Cut | Zoom }) {
+  const apply = useEditorStore((s) => s.apply);
+  const included = isEditIncluded(edit);
+  return (
+    <>
+      <Toggle compact label={kind === "cut" ? "Include AI cut" : "Include AI zoom"} on={included}
+        onChange={(on) => apply(setAiEditIncluded(kind, edit.id, on))} />
+      <p className="insp-note">{kind === "cut"
+        ? (included ? "Playback and export skip this part." : "This part plays and exports.")
+        : (included ? "Playback and export use this zoom." : "Playback and export skip this zoom.")}</p>
     </>
   );
 }
@@ -429,8 +450,87 @@ const KINDS: Array<[KindKey, string]> = [
   ["captions", "Captions"],
 ];
 
-/** AI edit block of the Project panel: pace slider, kind toggles, last run. */
-function AiBlock({ project }: { project: Project }) {
+/** Lines that start his notes; a tap adds one to the box. */
+const BRIEF_STARTERS = [
+  "Keep the parts where the computer plays sound.",
+  "Only cut pauses over 2 s.",
+  "Cut talk that is off topic.",
+  "Keep my jokes and reactions.",
+];
+
+/** How to edit: what counts as sound for silences, and his notes for the AI. */
+function DirectBlock({ project }: { project: Project }) {
+  const ai = aiEdits(project);
+  const listen = ai.listen ?? "both";
+  const hasSystem = Boolean(project.tracks.system);
+  const [text, setText] = useState(ai.brief ?? "");
+  useEffect(() => setText(ai.brief ?? ""), [ai.brief]);
+  const add = (line: string) => {
+    const next = text.trim() ? `${text.trim()}\n${line}` : line;
+    setText(next);
+    setBrief(next);
+  };
+  return (
+    <div className="insp-ai insp-direct">
+      <div className="mut insp-sec">How to edit</div>
+      <div className="irow">
+        <span>Silence means</span>
+        <span className="seg" role="radiogroup" aria-label="Silence means">
+          <button type="button" role="radio" aria-checked={listen === "mic"} className={listen === "mic" ? "on" : ""} onClick={() => setListen("mic")}>
+            Mic quiet
+          </button>
+          <button type="button" role="radio" aria-checked={listen === "both"} disabled={!hasSystem}
+            className={listen === "both" ? "on" : ""} onClick={() => setListen("both")}>
+            Mic and PC quiet
+          </button>
+        </span>
+      </div>
+      <label className="direct-label" htmlFor="direct-notes">Your notes for the AI</label>
+      <textarea
+        id="direct-notes"
+        className="direct-notes"
+        rows={4}
+        spellCheck={false}
+        placeholder="Keep the game sound. Cut the part where I read the chat."
+        value={text}
+        onChange={(e) => setText(e.currentTarget.value)}
+        onBlur={() => setBrief(text)}
+        // Typing here never reaches the editor hotkeys.
+        onKeyDown={(e) => e.stopPropagation()}
+      />
+      <div className="direct-starters">
+        {BRIEF_STARTERS.map((line) => (
+          <button key={line} type="button" className="fb fb-line" onClick={() => add(line)}>
+            + {line}
+          </button>
+        ))}
+      </div>
+      <p className="insp-note">Edit with AI (Shift+E) follows these notes. Each AI cut says why.</p>
+    </div>
+  );
+}
+
+/** Edit with AI tab: the review queue first, then how to edit, the run button and the AI settings. */
+function AiPanel({ project }: { project: Project }) {
+  const running = useEditorStore((s) => s.ai.running);
+  return (
+    <div className="insp-scroll">
+      <h2 className="insp-title">Edit with AI</h2>
+      <ReviewQueue project={project} />
+      <DirectBlock project={project} />
+      <div className="btns">
+        <button type="button" className="fb fb-solid" disabled={running} onClick={() => void startAiPass()}>
+          <Icon name="ai" size={14} />
+          {running ? "Editing..." : "Run the AI edit"}
+          <span className="fb-key">Shift+E</span>
+        </button>
+      </div>
+      <AiSettingsBlock project={project} />
+    </div>
+  );
+}
+
+function AiSettingsBlock({ project }: { project: Project }) {
   const ai = aiEdits(project);
   const run = ai.lastRun;
   const [shown, setShown] = useState(ai.paceUs);
@@ -555,7 +655,6 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
   const tab = useEditorStore((s) => s.inspectorTab);
   const setTab = useEditorStore((s) => s.setInspectorTab);
   const checklist = hasChecklist(project);
-  const tabs = words.length > 0 || checklist;
 
   const edit = zoom ? (
         <ZoomInspector zoom={zoom} title={zoomLabels(project.edits.zooms).get(zoom.id) ?? "Zoom"} durationUs={project.durationUs} />
@@ -585,26 +684,21 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
           <BackgroundBlock project={project} />
           <AudioBlock project={project} />
           {words.length > 0 && <CaptionsBlock project={project} />}
-          <AiBlock project={project} />
           {!compact && <p className="insp-note">Select a zoom or a cut on the timeline to edit it.</p>}
         </div>
       );
 
   // A tab whose content is gone (no transcript, no checklist) shows Edit.
   const shown = (tab === "transcript" && words.length === 0) || (tab === "checklist" && !checklist) ? "edit" : tab;
-  if (!tabs)
-    return (
-      <aside className="insp on-paper" aria-label="Inspector">
-        {edit}
-      </aside>
-    );
+  const nTabs = 2 + (words.length > 0 ? 1 : 0) + (checklist ? 1 : 0);
   return (
     <aside className="insp insp-tabbed on-paper" aria-label="Inspector">
       {/* Edit and Transcript tabs (DESIGN-SYSTEM.md Inspector, "Tabs"). */}
-      <div className={`insp-tabs${words.length > 0 && checklist ? " three" : ""}`} role="tablist" aria-label="Inspector view">
+      <div className={`insp-tabs n${nTabs}`} role="tablist" aria-label="Inspector view">
         {(
           [
-            ["edit", "Edit", "cursor", words.length > 0 ? "T" : "K", true],
+            ["edit", "Edit", "cursor", "", true],
+            ["ai", "AI", "ai", "I", true],
             ["transcript", "Transcript", "captions", "T", words.length > 0],
             ["checklist", "Checklist", "list", "K", checklist],
           ] as const
@@ -614,11 +708,11 @@ export function Inspector({ compact = false }: { compact?: boolean }) {
             <button key={id} type="button" role="tab" aria-selected={shown === id} className={shown === id ? "on" : ""} data-tip={`${label} / ${key}`} onClick={() => setTab(id)}>
               <Icon name={icon} size={14} />
               {label}
-              <span className="tab-key">{key}</span>
+              {key && <span className="tab-key">{key}</span>}
             </button>
           ))}
       </div>
-      <div className="insp-body">{shown === "transcript" ? <TranscriptPanel /> : shown === "checklist" ? <ChecklistPanel /> : edit}</div>
+      <div className="insp-body">{shown === "transcript" ? <TranscriptPanel /> : shown === "checklist" ? <ChecklistPanel /> : shown === "ai" ? <AiPanel project={project} /> : edit}</div>
     </aside>
   );
 }

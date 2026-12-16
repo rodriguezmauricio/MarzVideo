@@ -4,6 +4,8 @@ import {
   cameraBorder,
   cameraEdits,
   DEFAULT_CAPTION_EDITS,
+  isAiEdit,
+  isEditIncluded,
   type AiEdits,
   type CameraBorder,
   type AiKinds,
@@ -47,13 +49,13 @@ const ownsZoom = (z: Zoom, patch: Partial<Zoom>): Partial<Zoom> => {
     (patch.startUs !== undefined && patch.startUs !== z.startUs) ||
     (patch.endUs !== undefined && patch.endUs !== z.endUs) ||
     (patch.rect !== undefined && !sameRect(patch.rect, z.rect));
-  return moved && patch.origin === undefined ? { ...patch, origin: "manual" } : patch;
+  return moved && patch.origin === undefined ? { ...patch, origin: "manual", disabled: undefined } : patch;
 };
 
 const ownsCut = (c: Cut, patch: Partial<Cut>): Partial<Cut> => {
   if (c.origin !== "ai") return patch;
   const moved = (patch.startUs !== undefined && patch.startUs !== c.startUs) || (patch.endUs !== undefined && patch.endUs !== c.endUs);
-  return moved && patch.origin === undefined ? { ...patch, origin: "manual" } : patch;
+  return moved && patch.origin === undefined ? { ...patch, origin: "manual", disabled: undefined } : patch;
 };
 
 const withAi = (p: Project, patch: Partial<AiEdits>): Project => withEdits(p, { ai: { ...aiEdits(p), ...patch } });
@@ -174,6 +176,41 @@ export const placeCamera =
 
 // ---- AI pass ------------------------------------------------------------------------------------
 
+type AiBlock = Cut | Zoom;
+type AiBlockKind = "cut" | "zoom";
+
+function reviewKey(kind: AiBlockKind, edit: AiBlock): string {
+  const identity = rejectionFor(edit, kind);
+  return identity ? JSON.stringify(identity) : JSON.stringify({ kind, id: edit.id });
+}
+
+/** Excluding a suggestion is a saved undo step. The suggestion remains editable and reversible. */
+export const setAiEditIncluded =
+  (kind: AiBlockKind, id: string, included: boolean): Command =>
+  (p) => {
+    const edits = kind === "cut" ? p.edits.cuts : p.edits.zooms;
+    const edit = edits.find((candidate) => candidate.id === id);
+    if (!edit || !isAiEdit(edit) || isEditIncluded(edit) === included) return p;
+    const key = reviewKey(kind, edit);
+    const excluded = new Set(aiEdits(p).excludedEditKeys);
+    if (included) excluded.delete(key);
+    else excluded.add(key);
+    const disabled = included ? undefined : true;
+    const reviewed = kind === "cut"
+      ? withEdits(p, { cuts: mapById(p.edits.cuts, id, { disabled })! })
+      : withEdits(p, { zooms: mapById(p.edits.zooms, id, { disabled })! });
+    return withAi(reviewed, { excludedEditKeys: excluded.size ? [...excluded] : undefined });
+  };
+
+function carryReview<T extends AiBlock>(p: Project, kind: AiBlockKind, previous: T[], next: T[]): T[] {
+  const excluded = new Set(aiEdits(p).excludedEditKeys);
+  // A project may already contain an excluded block even before it has a saved list of identities.
+  for (const edit of previous) if (!isEditIncluded(edit)) excluded.add(reviewKey(kind, edit));
+  return next.map((edit) => isAiEdit(edit) && excluded.has(reviewKey(kind, edit)) && isEditIncluded(edit)
+    ? { ...edit, disabled: true }
+    : edit);
+}
+
 /** New AI cuts that do not land on the user's own cuts or on ranges he touched during the run. */
 const keepCuts = (cuts: Cut[], own: Cut[], touched: Range[]) =>
   cuts.filter((c) => !touched.some((t) => overlaps(c, t)) && !own.some((o) => overlaps(c, o)));
@@ -195,8 +232,8 @@ export const applyAiPass =
   (p) => {
     const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
     const ownZooms = p.edits.zooms.filter((z) => z.origin !== "ai" && z.origin !== "auto");
-    const cuts = [...ownCuts, ...keepCuts(next.cuts, ownCuts, guard.touchedSince)];
-    const zooms = [...ownZooms, ...keepZooms(next.zooms, ownZooms, guard.touchedSince)];
+    const cuts = [...ownCuts, ...carryReview(p, "cut", p.edits.cuts, keepCuts(next.cuts, ownCuts, guard.touchedSince))];
+    const zooms = [...ownZooms, ...carryReview(p, "zoom", p.edits.zooms, keepZooms(next.zooms, ownZooms, guard.touchedSince))];
     const { result, ...lastRun } = meta;
     const ai = aiEdits(p);
     const unchanged =
@@ -215,7 +252,7 @@ export const setAiPace =
   (p) => {
     const ai = aiEdits(p);
     const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
-    const cuts = [...ownCuts, ...keepCuts(rebuilt.cuts, ownCuts, [])];
+    const cuts = [...ownCuts, ...carryReview(p, "cut", p.edits.cuts, keepCuts(rebuilt.cuts, ownCuts, []))];
     if (paceUs === ai.paceUs && sameJson(cuts, p.edits.cuts)) return p;
     return withEdits(p, { cuts, ai: { ...ai, paceUs } });
   };
@@ -227,23 +264,44 @@ export const setAiKinds =
     const ai = aiEdits(p);
     const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
     const ownZooms = p.edits.zooms.filter((z) => z.origin !== "ai");
-    const cuts = [...ownCuts, ...keepCuts(rebuilt.cuts, ownCuts, [])];
-    const zooms = [...ownZooms, ...keepZooms(rebuilt.zooms, ownZooms, [])];
+    const cuts = [...ownCuts, ...carryReview(p, "cut", p.edits.cuts, keepCuts(rebuilt.cuts, ownCuts, []))];
+    const zooms = [...ownZooms, ...carryReview(p, "zoom", p.edits.zooms, keepZooms(rebuilt.zooms, ownZooms, []))];
     if (sameJson(kinds, ai.kinds) && sameJson(cuts, p.edits.cuts) && sameJson(zooms, p.edits.zooms)) return p;
     return withEdits(p, { cuts, zooms, ai: { ...ai, kinds } });
+  };
+
+/** AI settings that are not pace or kinds (Listen, his notes). `rebuilt`: the AI edits for the new
+ * settings when they change at once (null keeps the edits until the next AI pass). */
+export const setAiSettings =
+  (patch: Partial<Pick<AiEdits, "listen" | "brief">>, rebuilt: { cuts: Cut[]; zooms: Zoom[] } | null): Command =>
+  (p) => {
+    const ai = aiEdits(p);
+    const nextAi = { ...ai, ...patch };
+    for (const k of Object.keys(patch) as Array<keyof typeof patch>) if (patch[k] === undefined) delete nextAi[k];
+    if (!rebuilt) {
+      if (sameJson(nextAi, ai)) return p;
+      return withEdits(p, { ai: nextAi });
+    }
+    const ownCuts = p.edits.cuts.filter((c) => c.origin !== "ai");
+    const ownZooms = p.edits.zooms.filter((z) => z.origin !== "ai");
+    const cuts = [...ownCuts, ...keepCuts(rebuilt.cuts, ownCuts, [])];
+    const zooms = [...ownZooms, ...keepZooms(rebuilt.zooms, ownZooms, [])];
+    if (sameJson(nextAi, ai) && sameJson(cuts, p.edits.cuts) && sameJson(zooms, p.edits.zooms)) return p;
+    return withEdits(p, { cuts, zooms, ai: nextAi });
   };
 
 /** Time ranges of cuts and zooms added, changed or removed between two versions of a project.
  * Caption and setting changes are not counted. */
 export function touchedRanges(before: Project, after: Project): Range[] {
   const out: Range[] = [];
-  const diff = <T extends { id: string; startUs: number; endUs: number }>(a: T[], b: T[]) => {
+  const withoutReview = ({ disabled: _disabled, ...edit }: AiBlock) => edit;
+  const diff = <T extends AiBlock>(a: T[], b: T[]) => {
     const A = new Map(a.map((x) => [x.id, x]));
     const B = new Map(b.map((x) => [x.id, x]));
     for (const [id, x] of A) {
       const y = B.get(id);
       if (!y) out.push({ startUs: x.startUs, endUs: x.endUs });
-      else if (!sameJson(x, y)) out.push({ startUs: x.startUs, endUs: x.endUs }, { startUs: y.startUs, endUs: y.endUs });
+      else if (!sameJson(withoutReview(x), withoutReview(y))) out.push({ startUs: x.startUs, endUs: x.endUs }, { startUs: y.startUs, endUs: y.endUs });
     }
     for (const [id, y] of B) if (!A.has(id)) out.push({ startUs: y.startUs, endUs: y.endUs });
   };

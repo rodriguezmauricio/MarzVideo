@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { cameraScenes, checklistEdits, checklistItems, cursorSections, keyItems, EMPTY_ARCHIVE_STATE, mergePartEvents, parseArchiveState, partPath, projectParts, type ArchiveState, drawingStrokes, parseProject, verticalEdits, serializeProject, type CaptionPresetId, type MarzEvent, type Project, type Section, type Word } from "@marz/format";
+import { isAiEdit, cameraScenes, checklistEdits, checklistItems, cursorSections, keyItems, EMPTY_ARCHIVE_STATE, mergePartEvents, parseArchiveState, partPath, projectParts, type ArchiveState, drawingStrokes, parseProject, verticalEdits, serializeProject, type CaptionPresetId, type MarzEvent, type Project, type Section, type Word } from "@marz/format";
 import type { Levels } from "@marz/autoedit";
 import type { AiStatus } from "../ai/runAiPass";
 import { applyLook, History, importPartsLive, importLiveChecklist, importLiveCursor, importLiveDrawings, importLiveLayouts, importLiveKeys, type Command } from "@marz/timeline";
@@ -9,8 +9,9 @@ import { createAutosave, type SaveStatus } from "../storage/autosave";
 import type { ProjectStorage } from "../storage/types";
 import { withMedia } from "../storage/withMedia";
 import { loadEventsOrEmpty } from "./loadEvents";
+import { readCaptureReport, type CaptureReport } from "../audio/captureReport";
 
-export type InspectorTab = "edit" | "transcript" | "checklist";
+export type InspectorTab = "edit" | "ai" | "transcript" | "checklist";
 
 export type Selection = { kind: "zoom" | "cut" | "word" | "layout" | "cursor" | "key" | "drawing" | "frame" | "camera"; id: string } | null;
 
@@ -22,6 +23,15 @@ export type AiUi = {
   ask: "model" | null;
   downloadPct: number | null;
 };
+/** Comparison is for playback only. Editing and export read the stored project. */
+export function previewProjectFor(project: Project, compareAi: boolean): Project {
+  if (!compareAi) return project;
+  return {
+    ...project,
+    edits: { ...project.edits, cuts: project.edits.cuts.filter((cut) => !isAiEdit(cut)), zooms: project.edits.zooms.filter((zoom) => !isAiEdit(zoom)) },
+  };
+}
+
 export const IDLE_AI: AiUi = { running: false, status: null, warning: null, ask: null, downloadPct: null };
 
 const PRESET_KEY = "marz.captionPreset";
@@ -60,6 +70,7 @@ type EditorState = {
   project: Project | null;
   events: MarzEvent[];
   history: History | null;
+  micReport: CaptureReport | null;
   /** Playhead in SOURCE time (microseconds). The timeline shows source time with cuts as blocks. */
   playheadUs: number;
   playing: boolean;
@@ -72,6 +83,9 @@ type EditorState = {
   sections: Section[];
   /** Mic loudness, for the rules and the pace slider (null: no mic or not read yet). */
   levels: Levels | null;
+  /** Computer sound loudness, for silences when Listen is mic and computer (null: none or not read). */
+  systemLevels: Levels | null;
+  setSystemLevels: (levels: Levels | null) => void;
   /** The export preset whose caption style the preview shows: the one last picked in the Captions
    * block or the export panel. */
   captionPreset: CaptionPresetId;
@@ -88,6 +102,8 @@ type EditorState = {
   /** The preview shows the smart vertical picture (and the Vertical lane shows). */
   verticalPreview: boolean;
   toggleVerticalPreview: () => void;
+  compareAi: boolean;
+  toggleAiComparison: () => void;
   ai: AiUi;
   setAi: (patch: Partial<AiUi>) => void;
   setTranscript: (words: Word[], sections: Section[], levels: Levels | null) => void;
@@ -121,6 +137,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   project: null,
   events: [],
   history: null,
+  micReport: null,
   playheadUs: 0,
   playing: false,
   warning: null,
@@ -130,6 +147,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   words: [],
   sections: [],
   levels: null,
+  systemLevels: null,
+  setSystemLevels: (systemLevels) => set({ systemLevels }),
   captionPreset: savedPreset(),
   setCaptionPreset: (captionPreset) => {
     try {
@@ -151,13 +170,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // A Frame block selection only makes sense while its lane shows.
     set({ verticalPreview: on, ...(!on && get().selection?.kind === "frame" ? { selection: null } : {}) });
   },
+  compareAi: false,
+  toggleAiComparison: () => set((s) => ({
+    compareAi: !s.compareAi,
+    playing: false,
+    // A selected zoom normally overlays its editing handles instead of showing the result.
+    selection: s.selection?.kind === "zoom" ? null : s.selection,
+  })),
   ai: IDLE_AI,
   setAi: (patch) => set({ ai: { ...get().ai, ...patch } }),
   setTranscript: (words, sections, levels) => set({ words, sections, levels }),
   seekRequest: { us: 0, n: 0 },
 
   async load(storage) {
-    set({ status: "loading", error: null, loadingText: null, newPartUs: null });
+    set({ status: "loading", error: null, loadingText: null, newPartUs: null, compareAi: false });
     try {
       // Record more (app only): adopt a part just recorded and join the parts before reading anything.
       let newPartUs: number | null = null;
@@ -167,6 +193,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       const read = parseProject(JSON.parse(await storage.readText("project.json")));
       const parts = projectParts(read);
+      const micReport = await readCaptureReport(storage, read);
       // Every part's own events.jsonl, moved onto the project's time (part 1 is the root file).
       const perPart = parts.length ? await Promise.all(parts.map((p) => loadEventsOrEmpty(() => storage.readText(partPath(p, "events.jsonl"))))) : [];
       const { events, warning } = parts.length
@@ -222,11 +249,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         loadingText: null,
         newPartUs,
         storage: withMedia(storage, archive),
+        micReport,
         baseStorage: storage,
         archive,
         project,
         events,
-        warning,
+        warning: warning ?? (project.source.origin === "import" && !project.tracks.mic ? "This video has no audio track." : null),
         saveStatus: "saved",
         history,
         // Record more: the playhead waits at the start of the part just added.
@@ -237,6 +265,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         words: [],
         sections: [],
         levels: null,
+        systemLevels: null,
         ai: IDLE_AI,
         inspectorTab: flagChecklist ? "checklist" : "edit",
         lookNote: look && project !== imported ? `Opened with ${look.name}, the default look.` : null,

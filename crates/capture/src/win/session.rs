@@ -974,6 +974,11 @@ impl Session {
         if let Some(e) = first_err {
             return Err(e);
         }
+        if !meta.all_day && let Some(report) = &mic_report
+            && let Err(error) = mic::write_diagnostics(&dir, report)
+        {
+            eprintln!("marz-capture: microphone evidence could not be saved: {error}");
+        }
 
         let (marks, edited) = zoom.into_inner().map(|z| (z.marks, z.edited)).unwrap_or_default();
         meta.duration_us = duration_us;

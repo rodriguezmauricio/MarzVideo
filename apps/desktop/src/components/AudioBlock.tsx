@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { audioEdits, type AudioTrackKey, type Project } from "@marz/format";
+import { audioEdits, usesCleanMic, type AudioTrackKey, type Project } from "@marz/format";
 import { setAudioOption, setTrackFade, setTrackMuted, setTrackVolume } from "@marz/timeline";
 import { cleanLine, useCleanMic } from "../audio/cleanMic";
 import { useEditorStore } from "../state/editorStore";
 import { Toggle } from "./Inspector";
+import { MicReview } from "../audio/MicReview";
 
 /** Fade lengths offered (same length in and out). */
 const FADES: Array<[string, number]> = [
@@ -23,7 +24,7 @@ function TrackRows({ project, track }: { project: Project; track: AudioTrackKey 
   const pct = Math.round(Math.min(1, Math.max(0, t.volume)) * 100);
   const [shown, setShown] = useState(pct);
   useEffect(() => setShown(pct), [pct]);
-  const name = TRACK_NAMES[track];
+  const name = track === "mic" && project.source.origin === "import" ? "File audio" : TRACK_NAMES[track];
   const commit = (v: number) => apply(setTrackVolume(track, v / 100));
   return (
     <>
@@ -72,22 +73,29 @@ export function AudioBlock({ project }: { project: Project }) {
   const audio = audioEdits(project);
   const clean = useCleanMic((s) => s.state);
   const { mic, system } = project.tracks;
+  const imported = project.source.origin === "import";
   if (!mic && !system) return null;
   return (
     <div className="insp-audio">
-      <div className="mut insp-sec">Audio</div>
+      <div className="mut insp-sec" id="project-audio" tabIndex={-1}>Audio</div>
+      {mic && <MicReview project={project} />}
       {mic && <TrackRows project={project} track="mic" />}
       {system && <TrackRows project={project} track="system" />}
       {mic && (
         <div className="k34-wrap">
-          <Toggle label="Remove mic noise" on={audio.denoise} onChange={(on) => apply(setAudioOption("denoise", on))} compact />
+          <Toggle label={imported ? "Remove file noise" : "Remove mic noise"} on={audio.denoise} onChange={(on) => apply(setAudioOption("denoise", on))} compact />
+        </div>
+      )}
+      {mic && (
+        <div className="k34-wrap">
+          <Toggle label="Quiet typing between sentences" on={audio.typing} onChange={(on) => apply(setAudioOption("typing", on))} compact />
         </div>
       )}
       <div className="k34-wrap">
         <Toggle label="Even loudness at export" on={audio.normalize} onChange={(on) => apply(setAudioOption("normalize", on))} compact />
       </div>
       <div className="insp-last">
-        {mic ? `${cleanLine(clean, audio.denoise)}. ` : ""}
+        {mic ? `${cleanLine(clean, usesCleanMic(audio), imported ? "file audio" : "mic")}. ` : ""}
         {audio.normalize ? "Export at -14 LUFS." : "Export keeps the mix level."}
       </div>
     </div>

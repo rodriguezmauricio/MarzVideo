@@ -26,12 +26,22 @@ describe("buildPrompt", () => {
     expect(p).toContain("k1 4.0s-6.0s");
     expect(p).toContain("silence 0.1s-0.2s");
     expect(p).not.toMatch(/[A-Za-z]:\\|\.wav|\.mp4|\.marz/);
+    expect(p).toContain("The editor left no notes.");
+  });
+
+  test("his notes go in the prompt and win", () => {
+    const p = buildPrompt({ ...input, brief: "Mantém as demos com som do jogo." });
+    expect(p).toContain("<notes>\nMantém as demos com som do jogo.\n</notes>");
+    expect(p).toContain("they win over the tasks above");
   });
 });
 
 /** A tiny JSON Schema check for the subset RESULT_SCHEMA uses (object, array, string, required,
  * additionalProperties false). */
 function conforms(schema: any, v: unknown): boolean {
+  if (schema.anyOf) return schema.anyOf.some((s: any) => conforms(s, v));
+  if (schema.type === "null") return v === null;
+  if (schema.type === "number") return typeof v === "number";
   if (schema.type === "string") return typeof v === "string";
   if (schema.type === "array") return Array.isArray(v) && v.every((x) => conforms(schema.items, x));
   if (schema.type === "object") {
@@ -50,8 +60,11 @@ describe("RESULT_SCHEMA", () => {
       mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "restarted sentence" }],
       contextFillers: ["w17"],
       zooms: [{ candidateId: "k1", fromWordId: "w13", toWordId: "w17" }],
+      keeps: [{ fromWordId: "w1", toWordId: "w3", why: "demo with sound" }],
+      minSilenceSec: null,
     };
     expect(conforms(RESULT_SCHEMA, fixture)).toBe(true);
+    expect(conforms(RESULT_SCHEMA, { ...fixture, minSilenceSec: 2 })).toBe(true);
     expect(conforms(RESULT_SCHEMA, { mistakes: [], contextFillers: [] })).toBe(false);
     expect(conforms(RESULT_SCHEMA, { ...fixture, extra: 1 })).toBe(false);
   });
@@ -67,7 +80,7 @@ describe("validateResult", () => {
       },
       input,
     );
-    expect(v).toEqual({ mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "restart" }], contextFillers: ["w17"], zooms: [] });
+    expect(v).toEqual({ mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "restart" }], contextFillers: ["w17"], zooms: [], keeps: [], minSilenceSec: null });
   });
 
   test("validator drops reversed and overlapping ranges", () => {
@@ -90,6 +103,8 @@ describe("validateResult", () => {
       mistakes: [{ fromWordId: "w9", toWordId: "w12", why: "a" }],
       contextFillers: [],
       zooms: [{ candidateId: "k1", fromWordId: "w13", toWordId: "w15" }],
+      keeps: [],
+      minSilenceSec: null,
     });
   });
 
@@ -104,7 +119,21 @@ describe("validateResult", () => {
   });
 
   test("missing lists read as empty", () => {
-    expect(validateResult({}, input)).toEqual({ mistakes: [], contextFillers: [], zooms: [] });
+    expect(validateResult({}, input)).toEqual({ mistakes: [], contextFillers: [], zooms: [], keeps: [], minSilenceSec: null });
+  });
+
+  test("keeps and the pause limit from his notes", () => {
+    const v = validateResult(
+      { mistakes: [], contextFillers: [], zooms: [], keeps: [{ fromWordId: "w2", toWordId: "w4", why: "demo" }, { fromWordId: "w5", toWordId: "nope", why: "x" }], minSilenceSec: 99 },
+      input,
+    ) as AiResult;
+    expect(v.keeps).toEqual([{ fromWordId: "w2", toWordId: "w4", why: "demo" }]);
+    expect(v.minSilenceSec).toBe(30);
+  });
+
+  test("with notes a long cut is allowed", () => {
+    const raw = { mistakes: [{ fromWordId: "w1", toWordId: "w15", why: "off topic" }], contextFillers: [], zooms: [] };
+    expect(validateResult(raw, { ...input, brief: "corta tudo antes do menu" })).not.toHaveProperty("refused");
   });
 });
 
