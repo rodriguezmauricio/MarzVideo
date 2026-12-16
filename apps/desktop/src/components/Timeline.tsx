@@ -7,7 +7,7 @@ import { MIN_US } from "../state/actions";
 import { useEditorStore, type Selection } from "../state/editorStore";
 import { Icon } from "./Icon";
 import { MicWave, ScreenThumbs } from "./Lanes";
-import { count, mmss } from "./timecode";
+import { count, mmss, mmsst } from "./timecode";
 import { handleWidthPx, MAX_TIMELINE_ZOOM, pxToUs, snapUs, timelineWidthPx, usToPx } from "./timelineMath";
 import { cursorBlockLabel, cutCapLabel, LAYOUT_LABEL, STROKE_LABEL, zoomLabels } from "./zoomLabels";
 import { useCaptionFacts } from "../captions/captionActions";
@@ -58,6 +58,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   };
   const drag = useRef<Drag | null>(null);
   const scrubbing = useRef(false);
+  const hoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -111,6 +112,22 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
   const seekFromEvent = (clientX: number) => {
     const left = trackRef.current!.getBoundingClientRect().left;
     seek(clamp(pxToUs(clientX - left, pps), 0, D));
+  };
+
+  /** The time under the pointer, in a bubble on the ruler above it. Moved straight on the element: a React state
+   *  here would redraw the whole timeline on every mouse move. */
+  const showHover = (clientX: number) => {
+    const el = hoverRef.current;
+    const track = trackRef.current;
+    if (!el || !track) return;
+    const px = clientX - track.getBoundingClientRect().left;
+    if (px < 0 || px > x(D)) {
+      el.style.display = "none";
+      return;
+    }
+    el.textContent = mmsst(clamp(pxToUs(px, pps), 0, D));
+    el.style.display = "block";
+    el.style.transform = `translateX(${Math.max(0, px - el.offsetWidth / 2)}px)`;
   };
 
   /** A click on a block outside the playhead moves the playhead into it, so the preview shows it. */
@@ -232,8 +249,14 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
       e.currentTarget.setPointerCapture(e.pointerId);
       seekFromEvent(e.clientX);
     },
-    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => scrubbing.current && seekFromEvent(e.clientX),
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      showHover(e.clientX);
+      if (scrubbing.current) seekFromEvent(e.clientX);
+    },
     onPointerUp: () => (scrubbing.current = false),
+    onPointerLeave: () => {
+      if (hoverRef.current) hoverRef.current.style.display = "none";
+    },
   };
 
   // Record more: a thin rule where each part after the first starts.
@@ -345,6 +368,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           </div>
           {cutEls}
           {partEls}
+          <div ref={hoverRef} className="tl-hover" data-testid="hover-time" />
           <div data-testid="playhead" className="ph" style={{ transform: `translateX(${x(playheadUs)}px)` }}>
             <i />
           </div>
@@ -642,7 +666,8 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             {cutEls}
             {partEls}
 
-            <div data-testid="playhead" className="ph" style={{ transform: `translateX(${x(playheadUs)}px)` }}>
+            <div ref={hoverRef} className="tl-hover" data-testid="hover-time" />
+          <div data-testid="playhead" className="ph" style={{ transform: `translateX(${x(playheadUs)}px)` }}>
               <i />
             </div>
           </div>
