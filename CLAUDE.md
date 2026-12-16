@@ -233,6 +233,11 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   real, the size-mismatch sentence on the bar, HEVC, a project whose part 1 has no camera, an "All day" take as part 1.
 - **Export fix (same branch, affects every export):** FFmpeg 8.1 needs `-r` on the piped video input; without it every
   export's video ran 1 us per frame after the first 0.83 s (seen on a one-part project too). `crates/export/src/args.rs`.
+- **Build for another PC (2026-12-16):** `scripts/build-drop.ps1` tests, runs `tauri build --no-bundle` (never a bare
+  `cargo build`: only the Tauri CLI links the VC++ runtime statically) and puts `marz-recorder.exe`, `ffmpeg.exe`,
+  `ffprobe.exe` (plus DLLs of a shared FFmpeg build) in `publish\`. marzos-desktop `scripts/share-recorder.ps1` runs it from
+  the laptop's auto-update when this repo's default branch moves and drops it into the shared Google Drive folder; his
+  wife's MarzOS Desktop installs and updates it from there, only while the Recorder is closed. Whisper is not in the drop yet.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and
