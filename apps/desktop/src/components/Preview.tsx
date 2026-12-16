@@ -11,7 +11,7 @@ import { ensureCleanMic, previewMicFile, useCleanMic } from "../audio/cleanMic";
 import { useAppStore } from "../state/appStore";
 import { captionBlocks, captionStyle, loadCaptionFont } from "../ai/captionStyle";
 import { useEditorStore } from "../state/editorStore";
-import { audioStep, mediaTimeUs, nextPlaybackTime, playbackEnded, sourceTimeUs, startTimeForPlay } from "../playback/clock";
+import { audioStep, mediaTimeUs, nextPlaybackTime, playbackEnded, SmoothClock, sourceTimeUs, startTimeForPlay } from "../playback/clock";
 import { readFirstFrameUs } from "../playback/firstFrame";
 import { screenErrorText } from "../playback/screenError";
 import { mmss } from "./timecode";
@@ -393,6 +393,8 @@ export function Preview() {
     if (camRef.current && cam) void camRef.current.play().catch(() => {});
 
     let raf = 0;
+    // The playhead, timeline and preview zooms follow a steady clock; sync below keeps the video's own clock.
+    const smooth = new SmoothClock();
     const loop = () => {
       const srcUs = sourceTimeUs(live.current.project, Math.round(video.currentTime * 1e6), firstFrame.current);
       if (playbackEnded(live.current.segs, srcUs, video.ended)) {
@@ -417,7 +419,7 @@ export function Preview() {
         else cv.playbackRate = Math.abs(gap) <= CAMERA_LOCK_S ? 1 : gap > 0 ? 1.1 : 0.9;
       }
       applyGains(next);
-      useEditorStore.getState().tick(next);
+      useEditorStore.getState().tick(smooth.next(next, performance.now()));
       draw();
       raf = requestAnimationFrame(loop);
     };

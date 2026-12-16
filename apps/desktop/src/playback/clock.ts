@@ -50,3 +50,42 @@ export function audioStep(a: { wantS: number; currentS: number; paused: boolean;
   if (Math.abs(a.currentS - a.wantS) > AUDIO_DRIFT_S) out.seekS = a.wantS;
   return out;
 }
+
+/** Past this gap between the smoothed clock and the video's own clock, the smoothed clock jumps (a seek, a cut, a stall). */
+export const SMOOTH_SNAP_US = 120_000;
+/** Share of the gap closed each frame, so the smoothed clock follows the video without its steps. */
+const SMOOTH_PULL = 0.1;
+
+/**
+ * A steady playback clock for the playhead, the timeline and the preview's zooms. `video.currentTime` moves in steps
+ * (it changes once per video frame, and in WebView2 often only every few display frames), so a playhead that copies
+ * it stops and jumps, which reads as shaking. This clock runs on the display's own time between readings and leans
+ * toward the video clock a little each frame; it never runs backwards while playing, and it jumps straight to the
+ * video clock after a seek, a cut or a stall. Audio and camera sync keep using the video clock itself.
+ */
+export class SmoothClock {
+  private us: number | null = null;
+  private atMs = 0;
+
+  reset(): void {
+    this.us = null;
+  }
+
+  /** The time to show for this frame, given the video clock `mediaUs` read at `nowMs` (performance.now()). */
+  next(mediaUs: number, nowMs: number): number {
+    if (this.us === null) {
+      this.us = mediaUs;
+      this.atMs = nowMs;
+      return mediaUs;
+    }
+    const predicted = this.us + Math.max(0, nowMs - this.atMs) * 1000;
+    this.atMs = nowMs;
+    const gap = mediaUs - predicted;
+    if (Math.abs(gap) > SMOOTH_SNAP_US) {
+      this.us = mediaUs;
+      return mediaUs;
+    }
+    this.us = Math.max(this.us, Math.round(predicted + gap * SMOOTH_PULL));
+    return this.us;
+  }
+}

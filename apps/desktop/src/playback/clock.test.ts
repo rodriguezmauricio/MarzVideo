@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { keptSegments } from "@marz/timeline";
 import type { Project } from "@marz/format";
-import { audioStep, mediaTimeUs, nextPlaybackTime, sourceTimeUs } from "./clock";
+import { audioStep, mediaTimeUs, nextPlaybackTime, SmoothClock, sourceTimeUs } from "./clock";
 
 const D = 10_000_000;
 const cut = (id: string, startUs: number, endUs: number) => ({ id, startUs, endUs });
@@ -111,5 +111,49 @@ describe("audioStep", () => {
 
   test("an ended track is left alone", () => {
     expect(audioStep({ ...base, wantS: 5, currentS: 3, ended: true })).toEqual({});
+  });
+});
+
+describe("SmoothClock", () => {
+  test("starts on the video clock", () => {
+    expect(new SmoothClock().next(1_000_000, 0)).toBe(1_000_000);
+  });
+
+  test("steps of the video clock come out as an even walk", () => {
+    const c = new SmoothClock();
+    c.next(0, 0);
+    // Video frames every 33 ms, read on a 60 Hz display: the video clock repeats every other frame.
+    const shown: number[] = [];
+    for (let i = 1; i <= 60; i++) {
+      const now = i * 1000 / 60;
+      const media = Math.floor(now / (1000 / 30)) * Math.round(1e6 / 30);
+      shown.push(c.next(media, now));
+    }
+    const steps = shown.slice(20).map((v, i, a) => (i ? v - a[i - 1]! : 0)).slice(1);
+    for (const s of steps) {
+      expect(s).toBeGreaterThan(10_000);
+      expect(s).toBeLessThan(24_000);
+    }
+  });
+
+  test("never runs backwards while playing", () => {
+    const c = new SmoothClock();
+    c.next(1_000_000, 0);
+    const a = c.next(1_100_000, 16);
+    const b = c.next(1_050_000, 32);
+    expect(b).toBeGreaterThanOrEqual(a);
+  });
+
+  test("jumps after a seek or a cut", () => {
+    const c = new SmoothClock();
+    c.next(1_000_000, 0);
+    expect(c.next(5_000_000, 16)).toBe(5_000_000);
+  });
+
+  test("stays close to the video clock", () => {
+    const c = new SmoothClock();
+    let shown = 0;
+    for (let i = 0; i <= 300; i++) shown = c.next(Math.floor(i / 2) * 33_333, i * 16.667);
+    expect(Math.abs(shown - 150 * 33_333)).toBeLessThan(40_000);
   });
 });

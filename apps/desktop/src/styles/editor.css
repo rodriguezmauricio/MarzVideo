@@ -259,7 +259,7 @@ input { font: inherit; color: inherit; letter-spacing: inherit; text-transform: 
 /* Record more: where a part starts (DESIGN-SYSTEM.md Timeline, "Part marker"). */
 .part-mark { position: absolute; top: 0; bottom: 0; width: 1px; z-index: 4; background: var(--faint); pointer-events: none; }
 .part-mark span { position: absolute; left: 4px; top: 15px; font-size: 10px; color: var(--paper); text-transform: uppercase; white-space: nowrap; }
-.ph { position: absolute; top: 0; bottom: 0; width: 2px; z-index: 5; background: var(--paper); pointer-events: none; }
+.ph { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; will-change: transform; z-index: 5; background: var(--paper); pointer-events: none; }
 .ph i { position: absolute; left: -6px; top: 0; width: 14px; height: 11px; background: var(--paper); clip-path: polygon(0 0, 100% 0, 50% 100%); }
 
 .tl-foot { flex: none; height: var(--ruler-h); border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; color: var(--faint); }

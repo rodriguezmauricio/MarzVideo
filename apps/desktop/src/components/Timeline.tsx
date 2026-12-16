@@ -345,7 +345,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
           </div>
           {cutEls}
           {partEls}
-          <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
+          <div data-testid="playhead" className="ph" style={{ transform: `translateX(${x(playheadUs)}px)` }}>
             <i />
           </div>
         </div>
@@ -642,7 +642,7 @@ export function Timeline({ expanded, onToggleLanes }: { expanded: boolean; onTog
             {cutEls}
             {partEls}
 
-            <div data-testid="playhead" className="ph" style={{ left: x(playheadUs) }}>
+            <div data-testid="playhead" className="ph" style={{ transform: `translateX(${x(playheadUs)}px)` }}>
               <i />
             </div>
           </div>
