@@ -96,7 +96,8 @@ pub fn parse_whisper_json(json: &str, section_start_us: i64, mic_offset_us: i64,
 
 /// Finds `whisper-cli`: `MARZ_WHISPER`, then beside the exe and in `<exe_dir>/whisper/`, then
 /// `<app_data>/whisper/` (and its `Release/`), then PATH. A set `MARZ_WHISPER` that points nowhere
-/// gives `None`, never a silent fall-through.
+/// is skipped with a log line (2026-12-15: an old override left over from the spike hid the
+/// installed whisper and every AI pass cut only silences).
 pub fn find_whisper(exe_dir: Option<&Path>, app_data: Option<&Path>) -> Option<PathBuf> {
     let env_override = std::env::var_os("MARZ_WHISPER").filter(|v| !v.is_empty());
     let path_var = std::env::var_os("PATH");
@@ -107,7 +108,10 @@ pub fn find_whisper(exe_dir: Option<&Path>, app_data: Option<&Path>) -> Option<P
 pub fn find_whisper_in(env_override: Option<&OsStr>, exe_dir: Option<&Path>, app_data: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(p) = env_override {
         let p = PathBuf::from(p);
-        return p.is_file().then_some(p);
+        if p.is_file() {
+            return Some(p);
+        }
+        eprintln!("[whisper] MARZ_WHISPER points to {} which does not exist; looking in the usual places", p.display());
     }
     const EXE: &str = "whisper-cli.exe";
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -241,9 +245,9 @@ mod tests {
         std::fs::write(&beside, b"").unwrap();
         assert_eq!(find_whisper_in(None, Some(&exe), Some(&app), Some(path.as_os_str())), Some(beside));
 
-        // An override that points nowhere is not found, even with whisper beside the exe.
+        // An override that points nowhere is skipped: whisper beside the exe is found.
         let missing = exe.join("nope.exe");
-        assert_eq!(find_whisper_in(Some(missing.as_os_str()), Some(&exe), Some(&app), None), None);
+        assert_eq!(find_whisper_in(Some(missing.as_os_str()), Some(&exe), Some(&app), None), Some(exe.join("whisper-cli.exe")));
     }
 
     #[test]

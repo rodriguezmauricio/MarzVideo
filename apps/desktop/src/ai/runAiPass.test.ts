@@ -1,5 +1,5 @@
 import { AiProviderError, FakeProvider, type AiProvider, type Levels } from "@marz/autoedit";
-import { checklistItems, parseProject, parseTranscript, type Project, type Transcript, type Word } from "@marz/format";
+import { aiEdits, checklistItems, parseProject, parseTranscript, type Project, type Transcript, type Word } from "@marz/format";
 import { addCut, History, importLiveChecklist } from "@marz/timeline";
 import { describe, expect, test, vi } from "vitest";
 import { runAiPass, statusText, TranscribeFailure, type AiPassDeps, type AiStatus } from "./runAiPass";
@@ -230,5 +230,51 @@ describe("runAiPass", () => {
     await runAiPass(d);
     expect(transcribe).not.toHaveBeenCalled();
     expect(d.statuses.at(-1)).toEqual({ step: "nothing" });
+  });
+});
+
+describe("computer sound and his notes", () => {
+  /** Computer sound playing 5 s to 7 s, inside the 3 s pause before "Tipo". */
+  const pc = (): Levels => {
+    const rms = new Float32Array(2000).fill(0);
+    for (let i = 500; i < 700; i++) rms[i] = 0.3;
+    return { stepUs: 10000, offsetUs: 0, rms, floor: 0.002 };
+  };
+  // Any cut there: the pause before "Tipo," is cut with the filler (they merge).
+  const silenceOver = (p: Project, a: number, b: number) => p.edits.cuts.some((c) => c.startUs < b && c.endUs > a);
+
+  test("the pause is not cut where the computer plays", async () => {
+    const d = deps({ readSystemLevels: async () => pc() });
+    await runAiPass(d);
+    expect(silenceOver(d.history.current, 5 * S, 7 * S)).toBe(false);
+    // The quiet pieces around it are still cut.
+    expect(silenceOver(d.history.current, ms(7400), ms(7600))).toBe(true);
+  });
+
+  test("Listen on mic only cuts it as before", async () => {
+    const p = project();
+    const d = deps({ history: new History({ ...p, edits: { ...p.edits, ai: { paceUs: 300_000, kinds: { silences: true, fillers: true, mistakes: true, zooms: true, captions: true }, rejected: [], listen: "mic" } } }), readSystemLevels: async () => pc() });
+    await runAiPass(d);
+    expect(silenceOver(d.history.current, 5 * S, 7 * S)).toBe(true);
+  });
+
+  test("no transcript: level cuts hear the computer", async () => {
+    const d = deps({ readSystemLevels: async () => pc(), transcribe: async () => { throw new TranscribeFailure("noWhisper"); } }, null);
+    d.readLevels = async () => levelsFor(transcript());
+    await runAiPass(d);
+    expect(silenceOver(d.history.current, 5 * S, 7 * S)).toBe(false);
+  });
+
+  test("his notes reach the AI", async () => {
+    const p = project();
+    let got: string | undefined;
+    const d = deps({
+      history: new History({ ...p, edits: { ...p.edits, ai: { paceUs: 300_000, kinds: { silences: true, fillers: true, mistakes: true, zooms: true, captions: true }, rejected: [], brief: "Só corta pausas acima de 4 s" } } }),
+      provider: { name: "spy", model: "m", editPass: async (input, sig) => ((got = input.brief), new FakeProvider(0).editPass(input, sig)) },
+    });
+    await runAiPass(d);
+    expect(got).toBe("Só corta pausas acima de 4 s");
+    // The pause limit from the notes is kept with the AI answer, so the pace slider keeps it.
+    expect((aiEdits(d.history.current).lastResult as { minSilenceSec?: number }).minSilenceSec).toBe(4);
   });
 });

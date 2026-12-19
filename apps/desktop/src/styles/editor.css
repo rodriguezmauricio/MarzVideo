@@ -309,3 +309,11 @@ input { font: inherit; color: inherit; letter-spacing: inherit; text-transform: 
 .bx-key { color: var(--faint); }
 /* The lanes view scrolls its lanes when they do not all fit (the Vertical lane's rule). */
 .expanded .tl-body { overflow-y: auto; align-items: flex-start; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+/* How to edit (2026-12-15): Silence means, his notes for the AI, starter lines. */
+.insp-direct .irow .seg { margin-left: auto; }
+.direct-label { display: block; padding: 10px 0 6px; font-size: 10px; color: var(--faint-on-paper); }
+.direct-notes { display: block; width: 100%; box-sizing: border-box; resize: vertical; border: 1px solid var(--ink); background: var(--paper); color: var(--ink); padding: 8px; font: inherit; font-size: 11px; line-height: 1.5; text-transform: none; }
+.direct-notes:focus { outline: 2px solid var(--ink); outline-offset: -2px; }
+.direct-starters { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; }
+.direct-starters .fb { justify-content: flex-start; text-align: left; text-transform: none; }

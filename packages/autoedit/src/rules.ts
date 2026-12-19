@@ -1,13 +1,34 @@
 import type { CutReason, Word } from "@marz/format";
 import { isPureFiller } from "./fillers";
-import { maxLevel, meanLevel, quietRanges, type Levels } from "./levels";
+import { loudEdges, maxLevel, meanLevel, quietRanges, type Levels } from "./levels";
 
 /** One cut the rules (or the AI) want, before it becomes a project `Cut`. For a silence the word
  * ids are the words on each side ("^" before the first word, "$" after the last); for a filler or
  * a mistake they are the first and last word cut. */
-export type CutSpan = { startUs: number; endUs: number; reason: CutReason; fromWordId: string; toWordId: string };
+export type CutSpan = { startUs: number; endUs: number; reason: CutReason; fromWordId: string; toWordId: string; why?: string };
 
-export type RuleOptions = { silenceGapUs: number; paceUs: number; durationUs: number };
+/** `spans` with every `keep` range taken out (a span across a keep becomes two). */
+export function subtractKeeps(spans: CutSpan[], keeps: Array<{ startUs: number; endUs: number }>): CutSpan[] {
+  if (keeps.length === 0) return spans;
+  let out = spans;
+  for (const k of keeps) {
+    const next: CutSpan[] = [];
+    for (const s of out) {
+      if (s.endUs <= k.startUs || s.startUs >= k.endUs) next.push(s);
+      else {
+        if (s.startUs < k.startUs) next.push({ ...s, endUs: k.startUs });
+        if (s.endUs > k.endUs) next.push({ ...s, startUs: k.endUs });
+      }
+    }
+    out = next;
+  }
+  return out.filter((s) => s.endUs - s.startUs >= MIN_CUT_US);
+}
+
+/** `sound`: what counts as sound for silences (mic and computer sound from `combineLevels`). Missing
+ * means the mic levels. With it, a gap between words is cut only where the sound is quiet too, so a
+ * video or a game playing between sentences stays. */
+export type RuleOptions = { silenceGapUs: number; paceUs: number; durationUs: number; sound?: Levels | null };
 
 export const DEFAULT_SILENCE_GAP_US = 800_000;
 /** Cuts shorter than this are not worth a cut. */
@@ -36,12 +57,24 @@ export function ruleCuts(words: Word[], levels: Levels | null, opts: RuleOptions
     ...words.slice(1).map((w, i) => ({ startUs: words[i]!.endUs, endUs: w.startUs, from: words[i]!.id, to: w.id, lead: false, tail: false })),
     { startUs: words[words.length - 1]!.endUs, endUs: durationUs, from: words[words.length - 1]!.id, to: "$", lead: false, tail: true },
   ];
+  const sound = opts.sound;
+  const quiet = sound ? quietRanges(sound, silenceGapUs) : null;
   for (const g of edges) {
     if (g.endUs - g.startUs < silenceGapUs) continue;
     const s = g.lead ? 0 : g.startUs + paceUs;
     const e = g.tail ? durationUs : g.endUs - paceUs;
-    if (!gapIsQuiet(levels, s, e)) continue;
-    spans.push({ startUs: s, endUs: e, reason: "silence", fromWordId: g.from, toWordId: g.to });
+    if (!quiet) {
+      if (!gapIsQuiet(levels, s, e)) continue;
+      spans.push({ startUs: s, endUs: e, reason: "silence", fromWordId: g.from, toWordId: g.to });
+      continue;
+    }
+    // Only the quiet pieces of the gap, with the pace kept next to the sound.
+    for (const q of quiet) {
+      if (q.endUs <= s || q.startUs >= e) continue;
+      const a = q.startUs > s ? q.startUs + paceUs : s;
+      const b = q.endUs < e ? q.endUs - paceUs : e;
+      if (b - a >= MIN_CUT_US) spans.push({ startUs: a, endUs: b, reason: "silence", fromWordId: g.from, toWordId: g.to });
+    }
   }
 
   // Pure fillers: the word and the gaps around it to the nearest real words, minus the pace.
@@ -57,9 +90,10 @@ export function ruleCuts(words: Word[], levels: Levels | null, opts: RuleOptions
     const w = words[i]!;
     const prevEnd = p >= 0 ? words[p]!.endUs : 0;
     const nextStart = n < words.length ? words[n]!.startUs : durationUs;
+    const { from, to } = soundFence(sound, prevEnd, w.startUs, w.endUs, nextStart, paceUs);
     spans.push({
-      startUs: Math.min(w.startUs, p >= 0 ? prevEnd + paceUs : prevEnd),
-      endUs: Math.max(w.endUs, n < words.length ? nextStart - paceUs : nextStart),
+      startUs: Math.min(w.startUs, Math.max(from, p >= 0 ? prevEnd + paceUs : prevEnd)),
+      endUs: Math.max(w.endUs, Math.min(to, n < words.length ? nextStart - paceUs : nextStart)),
       reason: "filler",
       fromWordId: w.id,
       toWordId: w.id,
@@ -67,6 +101,22 @@ export function ruleCuts(words: Word[], levels: Levels | null, opts: RuleOptions
   }
 
   return mergeSpans(spans, durationUs);
+}
+
+/** How far a word cut may reach into the pauses around it: not past sound playing there (the
+ * computer sound), with the pace kept. Without `sound` it may reach the whole pause. */
+export function soundFence(
+  sound: Levels | null | undefined,
+  prevEnd: number,
+  startUs: number,
+  endUs: number,
+  nextStart: number,
+  paceUs: number,
+): { from: number; to: number } {
+  if (!sound) return { from: -Infinity, to: Infinity };
+  const before = loudEdges(sound, prevEnd, startUs);
+  const after = loudEdges(sound, endUs, nextStart);
+  return { from: before ? before.lastUs + paceUs : -Infinity, to: after ? after.firstUs - paceUs : Infinity };
 }
 
 /** Sorts, clamps and merges spans that overlap or touch. A merged span is a filler when any part
@@ -85,6 +135,7 @@ export function mergeSpans(spans: CutSpan[], durationUs: number): CutSpan[] {
         last.toWordId = s.toWordId;
       }
       if (rank(s.reason) > rank(last.reason)) last.reason = s.reason;
+      if (!last.why && s.why) last.why = s.why;
       if (s.reason !== "silence" && last.reason === s.reason && last.fromWordId === "^") last.fromWordId = s.fromWordId;
     } else out.push({ ...s });
   }

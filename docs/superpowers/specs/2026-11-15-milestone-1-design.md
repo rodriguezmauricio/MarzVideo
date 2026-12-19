@@ -158,6 +158,10 @@ bubble sits in `corner` (which still picks the side column's side). Older builds
 - `edits.ai` (optional): `{ "paceUs": 300000, "kinds": { "silences", "fillers", "mistakes", "zooms", "captions" },
   "rejected": [ { "kind": "cut", "reason", "fromWordId", "toWordId" } | { "kind": "zoom", "candidateId" } ],
   "lastRun": { "at", "provider", "model", "languages" }, "lastResult": { "mistakes", "contextFillers", "zooms" } }`.
+  Added 2026-12-15 (his ask: the AI must hear the computer sound and follow his direction): optional `"listen": "mic" | "both"`
+  (what counts as sound for silence cuts; missing = "both", mic and computer sound), optional `"brief"` (his notes, sent to the
+  AI), `lastResult` may hold `"keeps"` (word ranges never cut) and `"minSilenceSec"`, and an AI cut may carry `"why"` (a few
+  words). Older builds keep these on save.
 - Smart vertical (2026-11-19, owner's overnight pre-approval; design `2026-11-19-smart-vertical-design.md`): `edits.vertical`
   (optional) `{ "framing": "follow" | "fit", "cameraSlot": "top" | "bottom", "holds": [ { "id", "startUs", "endUs", "x" } ] }`.
   Missing = follow, slot from the camera corner, no holds; unknown values read as the default and are kept on save. `x` is the

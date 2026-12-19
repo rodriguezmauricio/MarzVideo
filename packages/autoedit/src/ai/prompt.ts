@@ -16,8 +16,21 @@ export function buildPrompt(input: EditPassInput): string {
     "2. contextFillers: list ids of single words that are pure filler here, like é, tipo, né, então, assim (Portuguese) or like, so, you know, basically (English). Only when they carry no meaning in that spot: \"é\" as the verb \"is\", \"tipo\" meaning \"type\" or \"like\" as a verb are not fillers.",
     "3. zooms: the candidates below are moments where the speaker clicked in one area of the screen. Pick a candidate only when the speech around it refers to what is on screen there (\"this button\", \"aqui\", \"clica aqui\", naming a menu). For each pick give the first and last word of what he says about that spot. Never invent a candidate id.",
     "",
-    "Already cut by rules (silences and ums), do not list them again:",
+    "4. keeps: word ranges the editor's notes below ask to keep whole. Empty when the notes say nothing about keeping.",
+    "5. minSilenceSec: the shortest pause to cut, only when the notes name one (\"only cut pauses over 2 s\" is 2). Otherwise null.",
+    "",
   );
+  const brief = input.brief?.trim();
+  if (brief) {
+    lines.push(
+      "The editor's notes. Follow them: they win over the tasks above. Anything they ask to cut goes in mistakes, with a why that names the note. Anything they ask to keep goes in keeps.",
+      "<notes>",
+      brief.slice(0, 2000),
+      "</notes>",
+      "",
+    );
+  } else lines.push("The editor left no notes.", "");
+  lines.push("Already cut by rules (silences and ums), do not list them again:");
   if (input.ruleCuts.length === 0) lines.push("(none)");
   for (const c of input.ruleCuts) lines.push(`${c.reason} ${sec(c.startUs)}s-${sec(c.endUs)}s`);
   lines.push("", "Zoom candidates (id start-end):");
