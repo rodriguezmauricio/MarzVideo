@@ -1,16 +1,27 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { afterAll, expect, test } from "vitest";
 import { parseEvents, parseProject, parseTranscript } from "@marz/format";
 import { makeSample } from "./make-sample";
+
+// Every test makes its own temp folder; remove them all at the end (they used to pile up in %TEMP%: 3 folders per run, never removed).
+const made: string[] = [];
+const tempDir = () => {
+  const parent = mkdtempSync(join(tmpdir(), "marz-sample-"));
+  made.push(parent);
+  return parent;
+};
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
 
 const probe = (file: string, args: string[]) =>
   execFileSync("ffprobe", ["-v", "error", ...args, "-of", "csv=p=0", file]).toString().trim();
 
 test("generates a valid project", async () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "marz-sample-")), "demo.marz");
+  const dir = join(tempDir(), "demo.marz");
   await makeSample(dir, { durationSec: 3 });
 
   const project = parseProject(JSON.parse(readFileSync(join(dir, "project.json"), "utf8")));
@@ -33,7 +44,7 @@ test("generates a valid project", async () => {
 }, 60_000);
 
 test("adds a synthetic camera track when asked", async () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "marz-sample-")), "cam.marz");
+  const dir = join(tempDir(), "cam.marz");
   await makeSample(dir, { durationSec: 2, camera: true });
   const project = parseProject(JSON.parse(readFileSync(join(dir, "project.json"), "utf8")));
   expect(project.tracks.camera).toEqual({ file: "camera.mp4", offsetUs: 41_000, width: 1280, height: 720, fps: 30 });
@@ -41,7 +52,7 @@ test("adds a synthetic camera track when asked", async () => {
 }, 60_000);
 
 test("writes a transcript that parses and fits the duration", async () => {
-  const dir = join(mkdtempSync(join(tmpdir(), "marz-sample-")), "talk.marz");
+  const dir = join(tempDir(), "talk.marz");
   await makeSample(dir, { durationSec: 30 });
   const t = parseTranscript(JSON.parse(readFileSync(join(dir, "transcript.json"), "utf8")));
   expect(t.words.length).toBeGreaterThanOrEqual(40);

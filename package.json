@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "node scripts/check-test-scope.mjs && vitest run",
     "typecheck": "pnpm -r --if-present typecheck",
     "sample": "pnpm --filter @marz/make-sample make-sample",
     "sample:parts": "pnpm --filter @marz/make-sample make-sample --parts",
