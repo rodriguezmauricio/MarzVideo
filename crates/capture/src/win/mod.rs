@@ -28,6 +28,7 @@ pub mod camera;
 pub mod cursor;
 pub mod exclude;
 pub mod foreground;
+pub mod switcher;
 pub mod input;
 pub mod mic;
 pub mod monitors;
