@@ -15,6 +15,7 @@ pub mod region;
 pub mod privacy;
 pub mod slots;
 pub mod squeeze;
+pub mod switcher;
 pub mod writer;
 #[cfg(windows)]
 pub mod win;

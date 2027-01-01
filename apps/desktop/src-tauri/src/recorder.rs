@@ -252,10 +252,11 @@ pub async fn open_recorder(app: AppHandle, state: State<'_, Recorder>, allowed: 
             }
             if let Some(bar) = app.get_webview_window(BAR) {
                 let handle = app.clone();
-                bar.on_window_event(move |e| {
-                    if let tauri::WindowEvent::Moved(p) = e {
-                        bar_moved(&handle, p.x, p.y);
-                    }
+                bar.on_window_event(move |e| match e {
+                    tauri::WindowEvent::Moved(p) => bar_moved(&handle, p.x, p.y),
+                    // Minimized or restored (Win+D, the taskbar button, Alt+Tab): the overlay goes with it.
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => overlay_follow_bar(&handle),
+                    _ => {}
                 });
             }
             if let Ok(mut h) = state.hits.lock() {
@@ -298,6 +299,7 @@ fn build_windows(app: &AppHandle, mon: &RecMonitor) -> Result<WebviewWindow, Str
         .build()
         .map_err(err)?;
     platform::exclude(&overlay)?;
+    platform::in_switcher(&overlay, false);
     overlay.set_position(tauri::PhysicalPosition::new(mon.x, mon.y)).map_err(err)?;
     overlay.set_size(tauri::PhysicalSize::new(mon.width, mon.height)).map_err(err)?;
 
@@ -308,12 +310,14 @@ fn build_windows(app: &AppHandle, mon: &RecMonitor) -> Result<WebviewWindow, Str
         .decorations(false)
         .shadow(false)
         .always_on_top(true)
-        .skip_taskbar(true)
         .resizable(false)
         .visible(false)
         .build()
         .map_err(err)?;
     platform::exclude(&bar)?;
+    // The big window is hidden while the recorder is open, so the bar is the one entry in the
+    // taskbar, Alt+Tab and Win+Tab: the way back to the recorder when something minimized it.
+    platform::in_switcher(&bar, true);
     // The bar shows itself once it knows its size (`fit_bar`).
     let (x, y, w, h) = bar_placement(mon, 900.0 * mon.scale, 110.0 * mon.scale, 24.0 * mon.scale, BAR_TOP_DESIGN);
     bar.set_position(tauri::PhysicalPosition::new(x, y)).map_err(err)?;
@@ -458,6 +462,21 @@ pub fn drag_bar(window: WebviewWindow) -> Result<(), String> {
 }
 
 /// The bar window moved. A move to anywhere but where `fit_bar` put it is a drag.
+/// Minimize or restore the overlay to match the bar (`marz_capture::switcher::overlay_follows_bar`).
+fn overlay_follow_bar(app: &AppHandle) {
+    let (Some(bar), Some(overlay)) = (app.get_webview_window(BAR), app.get_webview_window(OVERLAY)) else { return };
+    let (Ok(b), Ok(o)) = (bar.is_minimized(), overlay.is_minimized()) else { return };
+    match marz_capture::switcher::overlay_follows_bar(b, o) {
+        Some(true) => { let _ = overlay.minimize(); }
+        Some(false) => {
+            let _ = overlay.unminimize();
+            // The overlay comes back on top; the bar stays the window in front.
+            let _ = bar.set_focus();
+        }
+        None => {}
+    }
+}
+
 fn bar_moved(app: &AppHandle, x: i32, y: i32) {
     let state = app.state::<Recorder>();
     let Ok(mut place) = state.bar.lock() else { return };
@@ -572,6 +591,13 @@ mod platform {
         exclude_from_capture(hwnd.0 as isize).map_err(|e| e.to_string())
     }
 
+    /// List the window in Alt+Tab, Win+Tab and the taskbar (`true`) or keep it out (`false`).
+    pub fn in_switcher(w: &WebviewWindow, listed: bool) {
+        if let Ok(hwnd) = w.hwnd() {
+            marz_capture::win::switcher::set_in_switcher(hwnd.0 as isize, listed);
+        }
+    }
+
     pub fn mics() -> Vec<Mic> {
         list_mics().into_iter().map(|m| Mic { id: m.id, name: m.name, default: m.default }).collect()
     }
@@ -593,6 +619,8 @@ mod platform {
     pub fn exclude(_w: &WebviewWindow) -> Result<(), String> {
         Err("The recorder needs Windows.".into())
     }
+
+    pub fn in_switcher(_w: &WebviewWindow, _listed: bool) {}
 
     pub fn mics() -> Vec<Mic> {
         Vec::new()
