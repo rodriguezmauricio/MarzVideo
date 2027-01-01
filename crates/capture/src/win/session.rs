@@ -31,8 +31,11 @@ use super::{new_clock, set_dpi_awareness, SharedClock};
 use crate::clock::RecClock;
 use crate::events::{EventLog, EventsHeader, ZoomAction};
 use crate::ffmpeg::{self, ScreenEncoder};
+use crate::log;
 use crate::project::{self, CameraMeta, LiveZoomMark, MicMeta, NormRect, ProjectMeta, ZoomPreset, CRASH_MARKER};
+use crate::recover::HEARTBEAT_FRESH;
 use crate::region::{capture_fps, normalize_region, PxRect};
+use crate::silence::{MicHealth, SilenceWatch, SILENT_MIC};
 use crate::slots::Slotter;
 use crate::writer::{self, SlotFrame, WriterStats};
 use crate::CaptureError;
@@ -51,6 +54,9 @@ pub const MIC_SILENT: &str = "The microphone sent no sound. The mic track is sil
 const WARM_TIMEOUT: Duration = Duration::from_secs(3);
 /// Forwarder period: warnings, hotkeys, the mic level and the marker rewrite.
 const TICK: Duration = Duration::from_millis(50);
+/// How often the crash marker is touched so other copies of the app see the recording is alive.
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
+const _: () = assert!(HEARTBEAT_EVERY.as_secs() * 3 < HEARTBEAT_FRESH.as_secs());
 
 /// What to record.
 #[derive(Debug, Clone)]
@@ -266,13 +272,19 @@ struct Forwarder {
     wstats: Arc<WriterStats>,
     dir: PathBuf,
     meta: ProjectMeta,
+    /// The recording clock: the silence alarm only counts after t0 and not while paused.
+    clock: SharedClock,
 }
 
 impl Forwarder {
-    /// Runs until `stop`; hands the warnings receiver back so `Session::stop` can drain it.
-    fn run(mut self) -> mpsc::Receiver<String> {
+    /// Runs until `stop`; hands the warnings receiver and what the mic did back so
+    /// `Session::stop` can drain the first and write the second into `project.json`.
+    fn run(mut self) -> (mpsc::Receiver<String>, MicHealth) {
         let mut marker_done = false;
         let mut failed_sent = false;
+        let mut silence = SilenceWatch::default();
+        let mut last = Instant::now();
+        let mut last_beat = Instant::now();
         loop {
             let stopping = self.stop.load(Ordering::SeqCst);
             for w in self.warn_rx.try_iter() {
@@ -284,8 +296,24 @@ impl Forwarder {
             for h in self.hk_rx.try_iter() {
                 (self.on_event)(SessionEvent::Hotkey(h));
             }
+            let dt = last.elapsed().as_millis() as u64;
+            last = Instant::now();
             if let Some(m) = &self.mic_sh {
-                (self.on_event)(SessionEvent::MicLevel(m.level()));
+                let level = m.level();
+                (self.on_event)(SessionEvent::MicLevel(level));
+                let paused = self.clock.lock().ok().and_then(|g| g.as_ref().map(RecClock::is_paused));
+                // Before t0 there is no clock: nothing is counted.
+                if let Some(paused) = paused
+                    && silence.feed(level, dt, m.muted.load(Ordering::Relaxed), paused, m.lost.load(Ordering::SeqCst))
+                {
+                    log::event("silent mic", "zero sound for a minute while the mic is not muted");
+                    (self.on_event)(SessionEvent::Warning(SILENT_MIC.into()));
+                }
+            }
+            // Other copies of the app read this as "still recording" (`recover::is_live`).
+            if last_beat.elapsed() >= HEARTBEAT_EVERY {
+                last_beat = Instant::now();
+                let _ = project::touch_marker(&self.dir);
             }
             if !marker_done {
                 marker_done = self.rewrite_marker();
@@ -296,7 +324,7 @@ impl Forwarder {
             }
             thread::sleep(TICK);
         }
-        self.warn_rx
+        (self.warn_rx, silence.health())
     }
 
     /// Once the first screen frame and the first mic packet after t0 are known, write the real
@@ -358,7 +386,7 @@ pub struct Session {
     ffmpeg_pid: u32,
     zoom: Mutex<ZoomState>,
     fwd_stop: Arc<AtomicBool>,
-    fwd: JoinHandle<mpsc::Receiver<String>>,
+    fwd: JoinHandle<(mpsc::Receiver<String>, MicHealth)>,
     on_event: OnEvent,
 }
 
@@ -426,6 +454,7 @@ impl Session {
             presets: opts.presets.clone(),
             zooms: Vec::new(),
             all_day: opts.all_day,
+            mic_health: None,
         };
         or_abort!(p, project::write_crash_marker(&dir, &meta));
 
@@ -447,6 +476,7 @@ impl Session {
         let (warn_tx, warn_rx) = mpsc::channel::<String>();
         let (hk_tx, hk_rx) = mpsc::channel::<Hotkey>();
         let input_sh = InputShared::with_keys(clock.clone(), hk_tx, warn_tx.clone(), opts.log_keys);
+        input_sh.all_day.store(opts.all_day, Ordering::SeqCst);
         p.input = Some(or_abort!(p, input::start(input_sh.clone(), true)));
         let mic_sh = opts.mic_id.as_ref().map(|_| MicShared::new(clock.clone(), warn_tx.clone()));
         if let (Some(id), Some(sh)) = (opts.mic_id.as_deref(), &mic_sh) {
@@ -594,6 +624,7 @@ impl Session {
             wstats: wstats.clone(),
             dir: dir.clone(),
             meta: meta.clone(),
+            clock: clock.clone(),
         };
         let fwd = or_abort!(p, thread::Builder::new().name("marz-session".into()).spawn(move || fwd.run()));
 
@@ -878,7 +909,10 @@ impl Session {
 
         let Session { dir, mut meta, screen_sh, input, screen, mic, system, camera, frames_tx, writer, end_idx, wstats, zoom, fwd_stop, fwd, on_event, .. } = self;
         fwd_stop.store(true, Ordering::SeqCst);
-        let warn_rx = fwd.join().ok();
+        let (warn_rx, mic_health) = match fwd.join() {
+            Ok((rx, h)) => (Some(rx), Some(h)),
+            Err(_) => (None, None),
+        };
 
         let mut first_err: Option<CaptureError> = None;
         let mut keep = |r: Result<(), CaptureError>| {
@@ -939,7 +973,7 @@ impl Session {
         let system_ok = match system.map(|m| m.stop(duration_us)) {
             Some(Ok(_)) => true,
             Some(Err(e)) => {
-                eprintln!("marz-capture: the computer sound track could not be finished: {e}");
+                log::event("warning", &format!("the computer sound track could not be finished: {e}"));
                 let _ = fs::remove_file(dir.join("system.wav"));
                 false
             }
@@ -979,6 +1013,10 @@ impl Session {
         meta.duration_us = duration_us;
         meta.screen_offset_us = screen_offset_us;
         meta.mic = mic_report.as_ref().map(|r| MicMeta { offset_us: r.first_rec_us.unwrap_or(0) });
+        meta.mic_health = mic_health.filter(|_| meta.mic.is_some());
+        if let Some(h) = &meta.mic_health {
+            log::event("mic", &format!("{}: lost {:.0} s, muted {:.0} s, peak {:.3}, silence alarms {}", dir.display(), h.lost_seconds, h.muted_seconds, h.peak, h.silent_alarms));
+        }
         meta.system_audio = system_ok;
         meta.camera = camera_report.map(|c| CameraMeta { offset_us: c.offset_us, width: c.width, height: c.height, fps: CAMERA_FPS });
         // Zooms from before an edit keep the preset's original frame (their marks carry no rect).
@@ -992,7 +1030,7 @@ impl Session {
         // project.json is written, so the recording is safe: a marker that will not go away is
         // only noise (`needs_recovery` is false while project.json exists). Never fail the stop on it.
         if let Err(e) = fs::remove_file(dir.join(CRASH_MARKER)) {
-            eprintln!("marz-capture: could not remove the crash marker in {}: {e}", dir.display());
+            log::event("warning", &format!("could not remove the crash marker in {}: {e}", dir.display()));
         }
 
         let st = &screen_sh.stats;

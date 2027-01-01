@@ -173,6 +173,11 @@ impl SqueezeQueue {
         &self.pending
     }
 
+    /// Hand out everything waiting (the caller tries them outside any lock and `add`s the failures back).
+    pub fn take_all(&mut self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.pending)
+    }
+
     /// Try every waiting part with `run` (true = squeezed). Failed ones stay for next time.
     pub fn retry(&mut self, run: impl Fn(&Path) -> bool) {
         let before = self.pending.len();

@@ -229,6 +229,7 @@ mod tests {
             presets: vec![ZoomPreset { id: "p1".into(), name: "Editor".into(), rect: NormRect { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } }],
             zooms: vec![],
             all_day: false,
+            mic_health: None,
         }
     }
 

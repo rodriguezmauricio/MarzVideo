@@ -76,6 +76,10 @@ pub struct ProjectMeta {
     /// recovered). Only in the crash marker; `project.json` has no such field. Missing in older markers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all_day: bool,
+    /// What the mic did during the part (lost and muted seconds, loudest peak, silence alarms).
+    /// Written at stop under `tracks.mic.health`; never in the crash marker.
+    #[serde(default, skip_serializing)]
+    pub mic_health: Option<crate::silence::MicHealth>,
 }
 
 /// Ease length for live zooms, both ways.
@@ -113,6 +117,14 @@ pub fn project_json(meta: &ProjectMeta) -> Value {
     let mut tracks = json!({ "screen": { "file": "screen.mp4", "offsetUs": meta.screen_offset_us } });
     if let Some(mic) = &meta.mic {
         tracks["mic"] = json!({ "file": "mic.wav", "offsetUs": mic.offset_us, "volume": 1, "muted": false });
+        if let Some(h) = &meta.mic_health {
+            tracks["mic"]["health"] = json!({
+                "lostSeconds": h.lost_seconds,
+                "mutedSeconds": h.muted_seconds,
+                "peak": h.peak,
+                "silentAlarms": h.silent_alarms,
+            });
+        }
     }
     if meta.system_audio {
         tracks["system"] = json!({ "file": "system.wav", "offsetUs": 0, "volume": 1, "muted": false });
@@ -230,6 +242,7 @@ mod tests {
             presets,
             zooms,
             all_day: false,
+            mic_health: None,
         }
     }
 

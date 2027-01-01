@@ -7,6 +7,8 @@
 //! plays, so that file starts at the recording's t0 and every quiet stretch is padded from the
 //! clock; its offset is always 0. It follows the default output device: a switch (headphones,
 //! Bluetooth) or a lost device reopens loopback on the new default, the gap padded with silence.
+//! The mic does the same (`crate::reconnect`): a lost mic is tried again every second (then every
+//! 5 s) for as long as the recording lasts; "Windows default" also follows the default mic.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -21,6 +23,7 @@ use wasapi::{initialize_mta, AudioCaptureClient, AudioClient, DeviceEnumerator, 
 use super::qpc::qpc_hns;
 use super::{rec_hns, SharedClock, Warnings};
 use crate::mic_timeline::{MicAction, MicTimeline};
+use crate::reconnect::{follows_default, Reconnect};
 use crate::CaptureError;
 
 pub const RATE: u32 = 48_000;
@@ -34,12 +37,11 @@ const LEVEL_EVERY_HNS: i64 = 500_000; // 50 ms
 /// Event wait, so a stop is seen quickly even if the device goes quiet.
 const WAIT_MS: u32 = 100;
 
-pub const MIC_LOST: &str = "Microphone disconnected. Recording continues without sound.";
+pub const MIC_LOST: &str = "Microphone disconnected. Reconnecting; the gap stays silent.";
+pub const MIC_BACK: &str = "Microphone is back.";
 pub const SYSTEM_LOST: &str = "Computer sound lost (no output device). Reconnecting; the gap stays silent.";
 /// How often the computer-sound loop checks which output device is the default.
 const DEFAULT_CHECK_HNS: i64 = 10_000_000; // 1 s
-/// How often it tries to reopen loopback after the device went away.
-const RECONNECT_EVERY_HNS: i64 = 10_000_000; // 1 s
 
 /// Sentence once the computer sound is recording again, on `device`.
 pub fn system_back(device: &str) -> String {
@@ -343,6 +345,15 @@ fn default_render_id() -> Option<String> {
     DeviceEnumerator::new().ok()?.get_default_device(Direction::Render).ok()?.get_id().ok()
 }
 
+/// The current default microphone's endpoint id, if Windows has one.
+fn default_capture_id() -> Option<String> {
+    DeviceEnumerator::new().ok()?.get_default_device(Direction::Capture).ok()?.get_id().ok()
+}
+
+fn what_source(source: &Source) -> &'static str {
+    if *source == Source::System { "computer sound" } else { "microphone" }
+}
+
 enum LoopError {
     Device,
     Io(io::Error),
@@ -372,26 +383,29 @@ fn mic_thread<W: Write>(
     let mut peak = 0f32;
     let mut last_level = qpc_hns();
     let mut result = Ok(());
-    // The computer's sound follows the default output device: when it changes (headphones,
-    // Bluetooth, a monitor's speakers) or the device goes away, the loop reopens loopback on the
-    // new default and the timeline pads the gap with silence. Only the mic ends on a loss.
-    let mut reconnecting = false;
+    // Both sources follow their device: when it goes away, or Windows moves the default one
+    // (headphones, Bluetooth, a headset plugged in), the loop reopens it and the timeline pads the
+    // gap with silence. A mic picked by name stays on that mic; "Windows default" follows the default.
+    let mut rc = Reconnect::default();
+    let ms = || qpc_hns() / 10_000;
     let mut next_check = qpc_hns() + DEFAULT_CHECK_HNS;
     while !stop.load(Ordering::SeqCst) {
-        if reconnecting {
+        if rc.is_lost() {
             thread::sleep(std::time::Duration::from_millis(u64::from(WAIT_MS)));
-            let now = qpc_hns();
-            if now < next_check {
+            if !rc.due(ms() as u64) {
                 continue;
             }
-            next_check = now + RECONNECT_EVERY_HNS;
-            if let Ok(o) = open_device(&source) {
-                let _ = opened.client.stop_stream();
-                opened = o;
-                reconnecting = false;
-                shared.lost.store(false, Ordering::SeqCst);
-                let _ = shared.warn.send(system_back(&opened.name));
-                next_check = qpc_hns() + DEFAULT_CHECK_HNS;
+            match open_device(&source) {
+                Ok(o) => {
+                    let _ = opened.client.stop_stream();
+                    opened = o;
+                    let gone = rc.back(ms() as u64);
+                    shared.lost.store(false, Ordering::SeqCst);
+                    crate::log::event("audio", &format!("{} back after {} ms", what_source(&source), gone));
+                    let _ = shared.warn.send(if source == Source::System { system_back(&opened.name) } else { MIC_BACK.to_string() });
+                    next_check = qpc_hns() + DEFAULT_CHECK_HNS;
+                }
+                Err(_) => rc.failed(ms() as u64),
             }
             continue;
         }
@@ -444,35 +458,31 @@ fn mic_thread<W: Write>(
         }
         // Loopback keeps reading the old device after Windows switches the default one, and
         // then records silence with no error. Look every second and move to the new default.
-        let moved = source == Source::System && now >= next_check && {
+        let moved = now >= next_check && {
             next_check = now + DEFAULT_CHECK_HNS;
-            default_render_id().is_some_and(|id| id != opened.id)
+            match &source {
+                Source::System => default_render_id().is_some_and(|id| id != opened.id),
+                Source::Mic(picked) => follows_default(picked.as_deref(), &opened.id, default_capture_id().as_deref()),
+            }
         };
         match drained {
             Ok(()) if moved => {
                 if let Ok(o) = open_device(&source) {
                     let _ = opened.client.stop_stream();
                     opened = o;
-                    let _ = shared.warn.send(system_back(&opened.name));
+                    crate::log::event("audio", &format!("{} moved to {}", what_source(&source), opened.name));
+                    let _ = shared.warn.send(if source == Source::System { system_back(&opened.name) } else { format!("Microphone now: {}.", opened.name) });
                 }
             }
             Ok(()) => {}
-            Err(LoopError::Device) if source == Source::System => {
-                if !stop.load(Ordering::SeqCst) {
-                    shared.lost.store(true, Ordering::SeqCst);
-                    shared.level.store(0f32.to_bits(), Ordering::Relaxed);
-                    let _ = shared.warn.send(SYSTEM_LOST.to_string());
-                    reconnecting = true;
-                    next_check = qpc_hns() + RECONNECT_EVERY_HNS;
-                }
-            }
             Err(LoopError::Device) => {
                 if !stop.load(Ordering::SeqCst) {
                     shared.lost.store(true, Ordering::SeqCst);
                     shared.level.store(0f32.to_bits(), Ordering::Relaxed);
-                    let _ = shared.warn.send(MIC_LOST.to_string());
+                    crate::log::event("audio", &format!("{} lost; reconnecting", what_source(&source)));
+                    let _ = shared.warn.send(if source == Source::System { SYSTEM_LOST.to_string() } else { MIC_LOST.to_string() });
+                    rc.lost(ms() as u64);
                 }
-                break;
             }
             Err(LoopError::Io(e)) => {
                 result = Err(CaptureError::Io(e));
