@@ -33,6 +33,10 @@ export interface ProjectsApi {
   onRecordingFailed(cb: (text: string) => void): () => void;
   /** An "All day" recording stopped: the sentence ("All day saved: 3 parts..."). Its parts are new rows. */
   onAllDayStopped(cb: (text: string) => void): () => void;
+  /** "All day stopped at 04:25: reason" when an All day ended by itself and nobody closed the line yet. */
+  lastStop(): Promise<string | null>;
+  /** The person closed that line. */
+  dismissStop(): Promise<void>;
   storage: StorageApi;
 }
 
@@ -89,6 +93,8 @@ const tauriApi: ProjectsApi = {
     const p = listen<string>("recorder://all-day-stopped", (e) => cb(e.payload));
     return () => void p.then((u) => u());
   },
+  lastStop: () => invoke<string | null>("last_stop_get"),
+  dismissStop: () => invoke<void>("last_stop_dismiss"),
   storage: tauriStorage,
 };
 
@@ -117,6 +123,9 @@ function fakeApi(empty: boolean): ProjectsApi {
     openRecorder: async () => {},
     onRecordingFailed: () => () => undefined,
     onAllDayStopped: () => () => undefined,
+    // `?home=stopped` shows the line the way it looks after an All day ended by itself.
+    lastStop: async () => (new URLSearchParams(location.search).get("home") === "stopped" ? "All day stopped at 04:25: Less than 5 GB free on the disk." : null),
+    dismissStop: async () => {},
     storage: fakeStorage(() => undefined),
   };
 }

@@ -3,7 +3,7 @@
 //! The page never names a folder on its own: a command only touches a folder that this module
 //! listed from the projects folder or that the person picked in the folder dialog (`Allowed`).
 
-use marz_capture::recover::{needs_recovery, recover, screen_duration_us};
+use marz_capture::recover::{is_live, needs_recovery, recover, screen_duration_us};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -87,6 +87,10 @@ fn read_json(path: &Path) -> Option<Value> {
 pub fn project_row(dir: &Path, ffprobe: Option<&Path>) -> Option<ProjectRow> {
     let dir_s = dir.to_string_lossy().into_owned();
     if needs_recovery(dir) {
+        // A recording that is alive right now (this app's own, or another copy's) is not "Interrupted".
+        if is_live(dir, std::time::SystemTime::now()) {
+            return None;
+        }
         let marker = read_json(&dir.join(CRASH_MARKER));
         let name = marker.as_ref().and_then(|m| m["name"].as_str()).map_or_else(|| folder_name(dir), str::to_string);
         let fps = marker.as_ref().and_then(|m| m["fps"].as_u64()).unwrap_or(60) as u32;
@@ -198,6 +202,19 @@ pub fn write_project_json_atomic(dir: &Path, text: &str) -> io::Result<()> {
     result
 }
 
+/// At start: parts of an earlier "All day" whose voice squeeze failed (FFmpeg busy, a crash) get another
+/// go, in the background. Only "All day" parts, only closed ones (they have a `project.json`).
+pub fn retry_squeezes_at_start(app: &AppHandle) {
+    let Ok(root) = default_dir(app) else { return };
+    let _ = std::thread::Builder::new().name("marz-squeeze-start".into()).spawn(move || {
+        let (Ok(ff), Ok(fp)) = (marz_capture::ffmpeg::find_ffmpeg(), marz_capture::ffmpeg::find_ffprobe()) else { return };
+        for dir in marz_capture::squeeze::pending_under(&root) {
+            let ok = marz_capture::squeeze::squeeze_all(&dir, &ff, &fp);
+            marz_capture::log::event("squeeze", &format!("{} at start: {}", dir.display(), if ok { "done" } else { "failed, tried again next time" }));
+        }
+    });
+}
+
 /// The projects folder (Settings; `%USERPROFILE%\Videos\Marz Recorder` by default), created on first use.
 pub(crate) fn default_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = crate::settings::projects_root(app)?;
@@ -282,6 +299,9 @@ pub fn discard_project(window: WebviewWindow, allowed: State<'_, Allowed>, dir: 
     let path = checked(&allowed, &dir)?;
     if !has_marz_suffix(&path) || !is_real_dir(&path) {
         return Err("Only a .marz folder can be discarded.".into());
+    }
+    if is_live(&path, std::time::SystemTime::now()) {
+        return Err(marz_capture::recover::STILL_RECORDING.into());
     }
     let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     recycle::to_recycle_bin(&path, owner)?;
@@ -393,10 +413,29 @@ mod tests {
         let dir = root.join("crash.marz");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(CRASH_MARKER), r#"{"name":"Pricing page walkthrough","fps":60}"#).unwrap();
+        // A marker touched a minute ago is not a live recording any more (it is touched every 5 s).
+        age_marker(&dir, 60);
         let rows = scan(&root, None).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].needs_recovery);
         assert_eq!(rows[0].name, "Pricing page walkthrough");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn age_marker(dir: &Path, secs: u64) {
+        let f = fs::OpenOptions::new().write(true).open(dir.join(CRASH_MARKER)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs)).unwrap();
+    }
+
+    #[test]
+    fn a_recording_that_is_alive_is_not_listed_as_interrupted() {
+        let root = temp_dir("live");
+        let dir = root.join("live.marz");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(CRASH_MARKER), r#"{"name":"Running now","fps":10}"#).unwrap();
+        assert!(scan(&root, None).unwrap().is_empty(), "a fresh heartbeat means someone is writing this folder");
+        age_marker(&dir, 120);
+        assert_eq!(scan(&root, None).unwrap().len(), 1, "two minutes without a heartbeat is a crash");
         fs::remove_dir_all(&root).unwrap();
     }
 

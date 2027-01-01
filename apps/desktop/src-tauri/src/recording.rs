@@ -935,12 +935,17 @@ mod imp {
                 let _ = ev_app.emit_to(BAR, "recorder://level", l);
             }
             SessionEvent::Warning(w) => {
+                // An "All day" logs its parts' warnings itself (`win/all_day.rs`).
+                if !all_day {
+                    marz_capture::log::event("warning", &w);
+                }
                 let _ = ev_app.emit_to(BAR, WARNING_EVENT, w);
             }
             SessionEvent::Hotkey(h) => {
                 let _ = tx.send(h);
             }
             SessionEvent::Failed(m) => {
+                marz_capture::log::event("failed", &m);
                 // Not on the session's own thread: stopping the session joins it.
                 let app = ev_app.clone();
                 let _ = thread::Builder::new().name("marz-failed".into()).spawn(move || failed(&app, attempt, m));
@@ -985,7 +990,17 @@ mod imp {
     fn after_failure(app: &AppHandle, live: Live, msg: String) {
         let st = state(app);
         st.generation.fetch_add(1, Ordering::SeqCst);
+        let was_all_day = matches!(live.session, Rec::AllDay(_));
         let how = finish(app, live);
+        if was_all_day {
+            // An "All day" that ends by itself must be loud: a message on screen, the same line on
+            // Home until it is closed, and the log.
+            let parts = match &how {
+                Shutdown::AllDayStopped(Ok(n)) => *n,
+                _ => 0,
+            };
+            crate::alarm::loud_stop(app, &msg, parts);
+        }
         lock(&st.slot).stop_done();
         if is_open(app) {
             arm_setup_keys(app);

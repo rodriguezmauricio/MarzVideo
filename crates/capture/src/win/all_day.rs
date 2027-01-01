@@ -250,15 +250,14 @@ impl Inner {
         let mut part_started = Instant::now();
         let mut last_disk = Instant::now() - DISK_EVERY;
         let mut handover = HandOver::default();
-        let mut last_wall = wall_ms();
         while !self.stop.load(Ordering::SeqCst) {
+            // Only the sleep itself is measured: a roll that takes a while is not a sleeping laptop.
+            let before = wall_ms();
             thread::sleep(TICK);
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            let wall = wall_ms();
-            let slept = slept_for(last_wall, wall, TICK.as_millis() as i64);
-            last_wall = wall;
+            let slept = slept_for(before, wall_ms(), TICK.as_millis() as i64);
             let hit = match &self.opts.front_feed {
                 Some(f) => std::fs::read_to_string(f).ok().and_then(|t| {
                     let (exe, title) = t.trim_end_matches(['\r', '\n']).split_once('\t')?;

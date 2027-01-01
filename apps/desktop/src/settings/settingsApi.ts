@@ -72,6 +72,9 @@ export interface SettingsApi {
   neverRecord(): Promise<NeverRecord>;
   /** Saves them tidied (trimmed, no empties or repeats) and returns what was saved. */
   setNeverRecord(rules: NeverRecord): Promise<NeverRecord>;
+  /** Keep the stop, pause, mute and zoom keys live in "All day" too (off by default). */
+  allDayKeys(): Promise<boolean>;
+  setAllDayKeys(on: boolean): Promise<boolean>;
   /** Level meter 0..1 for `micId` (null = default) while on; returns a stop function. */
   meter(micId: string | null, onLevel: (level: number) => void): Promise<() => void>;
 }
@@ -105,6 +108,8 @@ const tauriApi: SettingsApi = {
   testAiProvider: () => invoke<TestResult>("ai_provider_test"),
   neverRecord: () => invoke<NeverRecord>("settings_never_record"),
   setNeverRecord: (rules) => invoke<NeverRecord>("settings_set_never_record", { rules }),
+  allDayKeys: () => invoke<boolean>("settings_all_day_keys"),
+  setAllDayKeys: (on) => invoke<boolean>("settings_set_all_day_keys", { on }),
   async meter(micId, onLevel) {
     const unlisten = await listen<number>("settings://level", (e) => onLevel(e.payload));
     try {
@@ -143,9 +148,12 @@ export function fakeSettingsApi(): SettingsApi {
     claude: "C:\\Users\\you\\.local\\bin\\claude.exe",
   };
   const pause = () => new Promise((r) => setTimeout(r, 120));
+  let allDayKeys = false;
   let never: NeverRecord = { apps: [...DEFAULT_NEVER_RECORD.apps], words: [...DEFAULT_NEVER_RECORD.words] };
   const tidy = (v: string[]) => v.map((x) => x.trim()).filter((x, i, all) => x && all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i);
   return {
+    allDayKeys: async () => allDayKeys,
+    setAllDayKeys: async (on) => (allDayKeys = on),
     neverRecord: async () => never,
     setNeverRecord: async (r) => (never = { apps: tidy(r.apps), words: tidy(r.words) }),
     get: async () => view,

@@ -110,6 +110,11 @@ device). Loopback sends nothing while nothing plays, so `system.wav` starts at t
 stretches are silence. Preview plays it and export mixes it with the mic at full level. Older projects
 have no `tracks.system` and open as before; `version` stays 1.
 
+**Mic health (added 2027-01-01, Pack 1 "never lose a day", Mauricio's tap):** `tracks.mic.health` is optional:
+`{ "lostSeconds", "mutedSeconds", "peak", "silentAlarms" }`, written by the recorder when a part is stopped (seconds the
+mic device was gone, seconds it was muted, loudest peak 0 to 1, times the one-minute silence alarm rang). It tells at once
+whether a part's voice is silent and why. The editor keeps it on save (`tracks.mic` is passthrough) and never reads it.
+
 **Camera (added 2026-11-18, Mauricio's yes; design `2026-11-18-camera-track-design.md`):** `tracks.camera`
 is optional: `{ "file": "camera.mp4", "offsetUs", "width", "height", "fps" }`. The recorder writes it only
 when the camera is on; `camera.mp4` is never mirrored or burned into `screen.mp4`. `offsetUs` is when its

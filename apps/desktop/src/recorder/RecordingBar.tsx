@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import { Icon } from "../components/Icon";
 import { hotkeyNow, useHotkeys } from "../settings/hotkeyStore";
 import { pausedForLine } from "./allDay";
+import { nextReminder, reminderText } from "./reminder";
 import { recorderApi, type DotSide } from "./recorderApi";
 import { useRecLive } from "./recLive";
 import { sessionPresetId, useRecorder } from "./recorderStore";
@@ -38,9 +39,28 @@ const CLICK_PX = 4;
 export function Dot({ placed = false }: { placed?: boolean }) {
   const api = recorderApi();
   const paused = useRecLive((l) => l.rec.paused);
+  const muted = useRecLive((l) => l.rec.muted);
   const warning = useRecLive((l) => l.warning);
   const key = useHotkeys((k) => k.bindings.hideAll);
   const [tip, setTip] = useState(false);
+  // Pause and mute are easy to forget behind a 32 px dot: every ten minutes it says so out loud.
+  const [reminder, setReminder] = useState<string | null>(null);
+  const held = useRef<{ since: number | null; last: number | null }>({ since: null, last: null });
+  useEffect(() => {
+    // `since` keeps its first value while something stays held back; it resets when nothing is.
+    held.current = reminderText(paused, muted) ? { since: held.current.since ?? Date.now(), last: held.current.last } : { since: null, last: null };
+    if (!reminderText(paused, muted)) setReminder(null);
+    const id = window.setInterval(() => {
+      const text = reminderText(paused, muted);
+      const at = Date.now();
+      if (text && nextReminder({ since: held.current.since, lastReminder: held.current.last, now: at })) {
+        held.current.last = at;
+        setReminder(text);
+        window.setTimeout(() => setReminder(null), 8000);
+      }
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [paused, muted]);
   const [side, setSide] = useState<DotSide>({ right: true, bottom: true });
   const wrapRef = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
@@ -80,8 +100,10 @@ export function Dot({ placed = false }: { placed?: boolean }) {
     showAll();
   };
 
-  const text = warning ?? `${paused ? "Paused. " : ""}Show all / ${key}`;
-  const tipEl = tip && <span className="rd-tip">{text}</span>;
+  const heldText = reminderText(paused, muted);
+  const text = warning ?? reminder ?? `${heldText ? `${heldText} ` : ""}Show all / ${key}`;
+  const shout = warning ?? reminder;
+  const tipEl = (tip || !!reminder) && <span className="rd-tip">{text}</span>;
   return (
     <div
       ref={wrapRef}
@@ -91,8 +113,8 @@ export function Dot({ placed = false }: { placed?: boolean }) {
       {side.bottom && tipEl}
       <button
         type="button"
-        className={`rd-dot${warning ? " warn" : ""}`}
-        aria-label={warning ? `Show all. ${warning}` : "Show all"}
+        className={`rd-dot${shout ? " warn" : ""}`}
+        aria-label={shout ? `Show all. ${shout}` : "Show all"}
         onPointerEnter={() => setTip(true)}
         onPointerLeave={() => setTip(false)}
         onFocus={() => setTip(true)}
@@ -104,7 +126,7 @@ export function Dot({ placed = false }: { placed?: boolean }) {
         // Keyboard only (a mouse click is handled on pointer up, so a drag is not a click).
         onClick={(e) => e.detail === 0 && showAll()}
       >
-        {warning ? <Icon name="alert" size={14} /> : paused ? <Icon name="pause" size={14} /> : <i />}
+        {warning ? <Icon name="alert" size={14} /> : paused ? <Icon name="pause" size={14} /> : muted ? <Icon name="micoff" size={14} /> : <i />}
       </button>
       {!side.bottom && tipEl}
     </div>
@@ -227,7 +249,7 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
               <span className={rec.paused ? "off" : undefined}>Pause</span>
               <span className={rec.paused ? undefined : "off"}>Resume</span>
             </span>
-            <Tip id="pause" text={`${rec.paused ? "Resume" : "Pause"} / ${keys.pause}`} {...tipProps} />
+            <Tip id="pause" text={`${rec.paused ? "Resume" : "Pause"}${rec.allDay ? "" : ` / ${keys.pause}`}`} {...tipProps} />
           </button>
           <button
             type="button"
@@ -250,7 +272,7 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
                 <i key={i} className={i < lit ? "lit" : undefined} style={{ height: BAR_HEIGHTS[i % 4] }} />
               ))}
             </span>
-            <Tip id="mute" text={rec.mic ? `${rec.muted ? "Unmute mic" : "Mute mic"} / ${keys.mute}` : "Recording without a mic"} {...tipProps} />
+            <Tip id="mute" text={rec.mic ? `${rec.muted ? "Unmute mic" : "Mute mic"}${rec.allDay ? "" : ` / ${keys.mute}`}` : "Recording without a mic"} {...tipProps} />
           </button>
           <i className="rb-sep" />
           {presets.map((p) => {
@@ -341,7 +363,7 @@ export function RecordingBar({ placed = false }: { placed?: boolean }) {
           <button type="button" className="rr-stop" disabled={stopping} onClick={stop} {...hover("stop")}>
             <Icon name="stop" size={14} />
             Stop
-            <Tip id="stop" text={`Stop and open in the editor / ${keys.recordStop}`} {...tipProps} />
+            <Tip id="stop" text={rec.allDay ? "Stop All day" : `Stop and open in the editor / ${keys.recordStop}`} {...tipProps} />
           </button>
         </div>
       </div>

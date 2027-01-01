@@ -141,14 +141,21 @@ pub fn needs_squeeze(dir: &Path) -> bool {
     [("mic", MIC_WAV), ("system", SYSTEM_WAV)].iter().any(|(key, wav)| doc["tracks"][*key]["file"].as_str() == Some(*wav) && dir.join(wav).exists())
 }
 
-/// Every `*.marz` folder in `root` that has a finished `project.json` and still needs a squeeze.
+/// True for the folder of an "All day" part (`<stamp> All day.marz`, `... All day 2.marz`). A normal
+/// take keeps `mic.wav` on purpose, so only these are ever squeezed behind the person's back.
+pub fn is_all_day_part(dir: &Path) -> bool {
+    let stem = dir.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    stem.rsplit_once(" All day").is_some_and(|(_, rest)| rest.is_empty() || rest.trim().chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Every "All day" part folder in `root` that has a finished `project.json` and still needs a squeeze.
 /// Folders still being recorded have no `project.json`, so they are never listed.
 pub fn pending_under(root: &Path) -> Vec<std::path::PathBuf> {
     let Ok(rd) = fs::read_dir(root) else { return Vec::new() };
     let mut v: Vec<_> = rd
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "marz") && p.is_dir() && needs_squeeze(p))
+        .filter(|p| p.extension().is_some_and(|x| x == "marz") && p.is_dir() && is_all_day_part(p) && needs_squeeze(p))
         .collect();
     v.sort();
     v
@@ -353,6 +360,22 @@ mod tests {
         assert_eq!((q.pending().len(), q.recovered), (0, 1));
         assert!(!needs_squeeze(&dir) && dir.join(MIC_OPUS).exists());
         assert!(pending_under(&root).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_all_day_parts_are_squeezed_behind_his_back() {
+        assert!(is_all_day_part(Path::new("2027-01-01 04.00 All day.marz")));
+        assert!(is_all_day_part(Path::new("2027-01-01 04.00 All day 2.marz")));
+        assert!(!is_all_day_part(Path::new("2027-01-01 04.00 Recording.marz")));
+        assert!(!is_all_day_part(Path::new("All day planning video.marz")));
+        let root = temp_dir("normal-take");
+        let dir = root.join("2027-01-01 10.00 Recording.marz");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MIC_WAV), b"a normal take keeps its wav").unwrap();
+        project(&dir, Some(MIC_WAV));
+        assert!(needs_squeeze(&dir));
+        assert!(pending_under(&root).is_empty(), "a normal take is never listed");
         let _ = fs::remove_dir_all(&root);
     }
 
