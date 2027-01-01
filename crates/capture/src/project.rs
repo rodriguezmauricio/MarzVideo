@@ -182,6 +182,13 @@ pub fn iso_utc_now() -> String {
 /// Name of the file that marks a recording in progress.
 pub const CRASH_MARKER: &str = ".recording";
 
+/// Tell other copies of the app that this recording is alive: the marker's modified time is
+/// its heartbeat (`recover::is_live`). Cheap; called every few seconds while recording.
+pub fn touch_marker(dir: &Path) -> io::Result<()> {
+    let f = std::fs::OpenOptions::new().write(true).open(dir.join(CRASH_MARKER))?;
+    f.set_modified(std::time::SystemTime::now())
+}
+
 /// Write the crash marker: the `ProjectMeta` known at start (duration, offsets and zooms still empty),
 /// rewritten once the real offsets are known.
 pub fn write_crash_marker(dir: &Path, meta: &ProjectMeta) -> io::Result<()> {
