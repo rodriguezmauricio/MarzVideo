@@ -133,6 +133,66 @@ fn squeeze_track(dir: &Path, ffmpeg: &Path, ffprobe: &Path, t: Track) -> Result<
     Ok(Squeezed::Done)
 }
 
+/// True when a closed part still holds a voice or computer-sound WAV that its `project.json`
+/// names: the squeeze never finished (or failed) and should be tried again.
+pub fn needs_squeeze(dir: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(dir.join("project.json")) else { return false };
+    let Ok(doc) = serde_json::from_str::<Value>(&text) else { return false };
+    [("mic", MIC_WAV), ("system", SYSTEM_WAV)].iter().any(|(key, wav)| doc["tracks"][*key]["file"].as_str() == Some(*wav) && dir.join(wav).exists())
+}
+
+/// True for the folder of an "All day" part (`<stamp> All day.marz`, `... All day 2.marz`). A normal
+/// take keeps `mic.wav` on purpose, so only these are ever squeezed behind the person's back.
+pub fn is_all_day_part(dir: &Path) -> bool {
+    let stem = dir.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    stem.rsplit_once(" All day").is_some_and(|(_, rest)| rest.is_empty() || rest.trim().chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Every "All day" part folder in `root` that has a finished `project.json` and still needs a squeeze.
+/// Folders still being recorded have no `project.json`, so they are never listed.
+pub fn pending_under(root: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(rd) = fs::read_dir(root) else { return Vec::new() };
+    let mut v: Vec<_> = rd
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "marz") && p.is_dir() && is_all_day_part(p) && needs_squeeze(p))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Parts whose squeeze failed, waiting for the next try (the next roll, the next app start).
+#[derive(Debug, Default)]
+pub struct SqueezeQueue {
+    pending: Vec<std::path::PathBuf>,
+    /// Squeezes that worked after an earlier failure.
+    pub recovered: usize,
+}
+
+impl SqueezeQueue {
+    pub fn add(&mut self, dir: std::path::PathBuf) {
+        if !self.pending.contains(&dir) {
+            self.pending.push(dir);
+        }
+    }
+
+    pub fn pending(&self) -> &[std::path::PathBuf] {
+        &self.pending
+    }
+
+    /// Hand out everything waiting (the caller tries them outside any lock and `add`s the failures back).
+    pub fn take_all(&mut self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Try every waiting part with `run` (true = squeezed). Failed ones stay for next time.
+    pub fn retry(&mut self, run: impl Fn(&Path) -> bool) {
+        let before = self.pending.len();
+        self.pending.retain(|d| !run(d));
+        self.recovered += before - self.pending.len();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +333,60 @@ mod tests {
         assert!(!dir.join(MIC_OPUS).exists());
         let doc: Value = serde_json::from_str(&fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
         assert_eq!(doc["tracks"]["mic"]["file"], MIC_WAV);
+    }
+    #[test]
+    fn a_failed_squeeze_is_tried_again_and_counted_right() {
+        let (Ok(ffmpeg), Ok(ffprobe)) = (find_ffmpeg(), find_ffprobe()) else {
+            eprintln!("skipped a_failed_squeeze_is_tried_again_and_counted_right: ffmpeg or ffprobe not found");
+            return;
+        };
+        let root = temp_dir("retry-root");
+        let dir = root.join("2027-01-01 04.00 All day.marz");
+        fs::create_dir_all(&dir).unwrap();
+        beep_wav(&ffmpeg, &dir.join(MIC_WAV));
+        project(&dir, Some(MIC_WAV));
+        assert!(needs_squeeze(&dir));
+        // First try: the encoder is missing (as when FFmpeg was busy or gone): it fails, the WAV stays.
+        let mut q = SqueezeQueue::default();
+        assert!(!squeeze_all(&dir, Path::new("no-such-ffmpeg"), &ffprobe));
+        q.add(dir.clone());
+        q.add(dir.clone());
+        assert_eq!(q.pending().len(), 1, "one part is listed once");
+        q.retry(|d| squeeze_all(d, Path::new("no-such-ffmpeg"), &ffprobe));
+        assert_eq!((q.pending().len(), q.recovered), (1, 0), "still waiting, nothing counted as done");
+        // The app starts later: the folder is found on disk and the retry works.
+        assert_eq!(pending_under(&root), vec![dir.clone()]);
+        q.retry(|d| squeeze_all(d, &ffmpeg, &ffprobe));
+        assert_eq!((q.pending().len(), q.recovered), (0, 1));
+        assert!(!needs_squeeze(&dir) && dir.join(MIC_OPUS).exists());
+        assert!(pending_under(&root).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_all_day_parts_are_squeezed_behind_his_back() {
+        assert!(is_all_day_part(Path::new("2027-01-01 04.00 All day.marz")));
+        assert!(is_all_day_part(Path::new("2027-01-01 04.00 All day 2.marz")));
+        assert!(!is_all_day_part(Path::new("2027-01-01 04.00 Recording.marz")));
+        assert!(!is_all_day_part(Path::new("All day planning video.marz")));
+        let root = temp_dir("normal-take");
+        let dir = root.join("2027-01-01 10.00 Recording.marz");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MIC_WAV), b"a normal take keeps its wav").unwrap();
+        project(&dir, Some(MIC_WAV));
+        assert!(needs_squeeze(&dir));
+        assert!(pending_under(&root).is_empty(), "a normal take is never listed");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_without_project_json_is_never_pending() {
+        let root = temp_dir("pending-live");
+        let dir = root.join("live.marz");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MIC_WAV), b"still being written").unwrap();
+        fs::write(dir.join(".recording"), "{}").unwrap();
+        assert!(pending_under(&root).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }

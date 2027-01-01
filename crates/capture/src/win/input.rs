@@ -148,6 +148,9 @@ pub struct InputShared {
     pub warn: Warnings,
     /// Write `key` lines (keyboard hook installed). Off: no keyboard hook at all.
     pub log_keys: bool,
+    /// "All day": the stop, pause, mute and zoom keys are not registered (`hotkeys::registered_for`),
+    /// so a browser's Ctrl+Shift+R or a call app's mute key never ends a day's recording.
+    pub all_day: std::sync::atomic::AtomicBool,
 }
 
 impl InputShared {
@@ -158,7 +161,7 @@ impl InputShared {
 
     /// `log_keys` installs the keyboard hook and writes `key` lines (privacy rules in `crate::keys`).
     pub fn with_keys(clock: SharedClock, hotkeys: mpsc::Sender<Hotkey>, warn: Warnings, log_keys: bool) -> Arc<Self> {
-        Arc::new(Self { clock, log: Mutex::new(None), hotkeys, warn, log_keys })
+        Arc::new(Self { clock, log: Mutex::new(None), hotkeys, warn, log_keys, all_day: std::sync::atomic::AtomicBool::new(false) })
     }
 
     /// Recording time in microseconds now, or None (before t0, paused).
@@ -357,8 +360,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
 
 fn set_hotkeys(on: bool, registered: &mut Vec<i32>, sh: &InputShared) {
     if on {
+        let wanted = crate::hotkeys::registered_for(sh.all_day.load(std::sync::atomic::Ordering::SeqCst), crate::hotkeys::all_day_keys());
         for h in Hotkey::all() {
-            if registered.contains(&h.id()) {
+            if registered.contains(&h.id()) || !wanted.contains(&h.action().as_str()) {
                 continue;
             }
             let (mods, vk) = h.keys();

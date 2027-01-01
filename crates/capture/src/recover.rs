@@ -28,6 +28,24 @@ pub fn needs_recovery(dir: &Path) -> bool {
     dir.join(CRASH_MARKER).exists() && !dir.join("project.json").exists()
 }
 
+/// A running recording touches its marker every few seconds. A marker this young means some
+/// copy of the app is still writing the folder: it must not be recovered, squeezed or moved.
+pub const HEARTBEAT_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The sentence when a live folder is refused.
+pub const STILL_RECORDING: &str = "This recording is still running (another copy of the app may be recording it). Stop it first.";
+
+/// True when `dir` is being recorded right now: a marker, no `project.json`, marker touched within
+/// `HEARTBEAT_FRESH` of `now`.
+pub fn is_live(dir: &Path, now: std::time::SystemTime) -> bool {
+    if !needs_recovery(dir) {
+        return false;
+    }
+    let Ok(modified) = std::fs::metadata(dir.join(CRASH_MARKER)).and_then(|m| m.modified()) else { return false };
+    // A marker from the future (clock change) counts as fresh: never recover a folder we doubt.
+    now.duration_since(modified).map_or(true, |age| age < HEARTBEAT_FRESH)
+}
+
 fn invalid(msg: impl Into<String>) -> CaptureError {
     CaptureError::Io(io::Error::new(io::ErrorKind::InvalidData, msg.into()))
 }
@@ -35,6 +53,15 @@ fn invalid(msg: impl Into<String>) -> CaptureError {
 /// Rebuild `project.json` for a recording that was killed. Raw tracks are only touched to patch
 /// the WAV header sizes, which the engine only writes when it finishes.
 pub fn recover(dir: &Path, ffprobe: &Path) -> Result<RecoverReport, CaptureError> {
+    if is_live(dir, std::time::SystemTime::now()) {
+        return Err(CaptureError::User(STILL_RECORDING.into()));
+    }
+    recover_own(dir, ffprobe)
+}
+
+/// `recover` for the session that wrote the folder and has just stopped it (its marker is still
+/// young, but nobody else is writing). Anything else calls `recover`.
+pub fn recover_own(dir: &Path, ffprobe: &Path) -> Result<RecoverReport, CaptureError> {
     let marker = std::fs::read_to_string(dir.join(CRASH_MARKER))?;
     let mut meta: ProjectMeta = serde_json::from_str(&marker).map_err(|e| invalid(format!("unreadable crash marker: {e}")))?;
 
@@ -147,6 +174,44 @@ mod tests {
         dir
     }
 
+    fn marker_aged(dir: &Path, secs_ago: u64) {
+        std::fs::write(dir.join(CRASH_MARKER), "{}").unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(dir.join(CRASH_MARKER)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago)).unwrap();
+    }
+
+    /// A second copy of the app must not recover (squeeze, delete) a folder the first one is writing.
+    #[test]
+    fn recover_refuses_a_folder_that_is_recording_now() {
+        let dir = temp_dir("live");
+        marker_aged(&dir, 3);
+        assert!(is_live(&dir, std::time::SystemTime::now()));
+        let err = recover(&dir, Path::new("ffprobe-not-needed")).unwrap_err();
+        assert_eq!(err.to_string(), STILL_RECORDING);
+        assert!(dir.join(CRASH_MARKER).exists(), "nothing was touched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_marker_is_a_crash_not_a_live_recording() {
+        let dir = temp_dir("stale");
+        marker_aged(&dir, 3600);
+        assert!(!is_live(&dir, std::time::SystemTime::now()));
+        // It goes on to the real recovery, which then says the marker is unreadable.
+        let err = recover(&dir, Path::new("ffprobe-not-needed")).unwrap_err();
+        assert!(err.to_string().contains("unreadable crash marker"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_finished_project_is_never_live() {
+        let dir = temp_dir("done");
+        marker_aged(&dir, 1);
+        std::fs::write(dir.join("project.json"), "{}").unwrap();
+        assert!(!is_live(&dir, std::time::SystemTime::now()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn start_meta(with_mic: bool) -> ProjectMeta {
         ProjectMeta {
             id: "killed-0001".into(),
@@ -164,6 +229,7 @@ mod tests {
             presets: vec![ZoomPreset { id: "p1".into(), name: "Editor".into(), rect: NormRect { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } }],
             zooms: vec![],
             all_day: false,
+            mic_health: None,
         }
     }
 
@@ -174,7 +240,7 @@ mod tests {
         let mut meta = start_meta(true);
         meta.all_day = true;
         write_crash_marker(&dir, &meta).unwrap();
-        let report = recover(&dir, &ffprobe).unwrap();
+        let report = recover_own(&dir, &ffprobe).unwrap();
         assert_eq!(report.mic_squeezed, Some(true));
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
         assert_eq!(v["tracks"]["mic"]["file"], "mic.opus");
@@ -244,7 +310,7 @@ mod tests {
     fn recovers_a_killed_recording() {
         let Some((dir, ffprobe)) = killed_folder("recover-killed", Some(3)) else { return };
         assert!(needs_recovery(&dir));
-        let report = recover(&dir, &ffprobe).unwrap();
+        let report = recover_own(&dir, &ffprobe).unwrap();
 
         // Duration within 1 s of the 3 s that were recorded.
         assert!((report.duration_us - 3_000_000).abs() <= 1_000_000, "duration {}", report.duration_us);
@@ -279,7 +345,7 @@ mod tests {
         // Mic stopped after 1 s while the screen file holds about 2 s: the video is not cut to the mic.
         let Some((dir, ffprobe)) = killed_folder("recover-short-mic", Some(1)) else { return };
         let screen_us = screen_duration_us(&ffprobe, &dir.join("screen.mp4"), 30).unwrap();
-        let report = recover(&dir, &ffprobe).unwrap();
+        let report = recover_own(&dir, &ffprobe).unwrap();
         assert!(screen_us > 1_000_000, "screen {screen_us}");
         assert_eq!(report.duration_us, screen_us);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
@@ -294,7 +360,7 @@ mod tests {
         meta.screen_offset_us = 250_000;
         write_crash_marker(&dir, &meta).unwrap();
         let screen_us = screen_duration_us(&ffprobe, &dir.join("screen.mp4"), 30).unwrap();
-        let report = recover(&dir, &ffprobe).unwrap();
+        let report = recover_own(&dir, &ffprobe).unwrap();
         assert_eq!(report.duration_us, 250_000 + screen_us);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -306,7 +372,7 @@ mod tests {
             let Some((dir, ffprobe)) = killed_folder(tag, None) else { return };
             std::fs::write(dir.join("mic.wav"), bytes).unwrap();
             write_crash_marker(&dir, &start_meta(true)).unwrap();
-            let report = recover(&dir, &ffprobe).unwrap();
+            let report = recover_own(&dir, &ffprobe).unwrap();
             assert!(report.duration_us > 1_000_000, "{tag}: duration {}", report.duration_us);
             let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
             assert!(v["tracks"].get("mic").is_none(), "{tag}: {v}");
@@ -323,7 +389,7 @@ mod tests {
         // A killed camera file: the same kind of cut fragmented MP4 as the screen.
         std::fs::copy(dir.join("screen.mp4"), dir.join("camera.mp4")).unwrap();
         write_crash_marker(&dir, &meta).unwrap();
-        recover(&dir, &ffprobe).unwrap();
+        recover_own(&dir, &ffprobe).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
         assert_eq!(v["tracks"]["camera"], serde_json::json!({"file": "camera.mp4", "offsetUs": 33000, "width": 320, "height": 180, "fps": 30}));
         std::fs::remove_dir_all(&dir).ok();
@@ -332,7 +398,7 @@ mod tests {
         let Some((dir, ffprobe)) = killed_folder("recover-camera-empty", None) else { return };
         std::fs::write(dir.join("camera.mp4"), b"\0\0\0\x18ftypisom").unwrap();
         write_crash_marker(&dir, &meta).unwrap();
-        recover(&dir, &ffprobe).unwrap();
+        recover_own(&dir, &ffprobe).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
         assert!(v["tracks"].get("camera").is_none(), "{v}");
         std::fs::remove_dir_all(&dir).ok();
@@ -341,7 +407,7 @@ mod tests {
     #[test]
     fn recovers_without_a_mic() {
         let Some((dir, ffprobe)) = killed_folder("recover-no-mic", None) else { return };
-        let report = recover(&dir, &ffprobe).unwrap();
+        let report = recover_own(&dir, &ffprobe).unwrap();
         assert!(report.duration_us > 1_000_000, "duration {}", report.duration_us);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("project.json")).unwrap()).unwrap();
         assert!(v["tracks"].get("mic").is_none());

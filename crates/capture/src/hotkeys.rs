@@ -149,6 +149,28 @@ pub fn check(all: &BTreeMap<String, Combo>) -> Vec<(String, String)> {
     problems
 }
 
+/// Keys that a browser, Teams or Discord also use. In "All day" they would stop, pause or mute
+/// the recording by accident, so they are not registered there (unless he turns them back on).
+const ALL_DAY_QUIET: [&str; 13] =
+    ["recordStop", "pause", "mute", "preset1", "preset2", "preset3", "preset4", "preset5", "preset6", "preset7", "preset8", "preset9", "zoomOut"];
+
+/// The action ids to register for a recording. `all_day_keys` is his switch in Settings.
+pub fn registered_for(all_day: bool, all_day_keys: bool) -> Vec<&'static str> {
+    ACTIONS.iter().map(|a| a.0).filter(|id| !(all_day && !all_day_keys && ALL_DAY_QUIET.contains(id))).collect()
+}
+
+static ALL_DAY_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings: keep the stop, pause, mute and zoom keys live in "All day" too.
+pub fn set_all_day_keys(on: bool) {
+    ALL_DAY_KEYS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The switch as set.
+pub fn all_day_keys() -> bool {
+    ALL_DAY_KEYS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 static BINDINGS: RwLock<Option<BTreeMap<String, Combo>>> = RwLock::new(None);
 
 /// Use these rebindings (action id to combo text) from now on. Refused, with the problems, when a
@@ -177,6 +199,28 @@ pub fn labels() -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_day_leaves_the_everyday_keys_alone() {
+        let ids = registered_for(true, false);
+        for quiet in ["recordStop", "pause", "mute", "preset1", "preset5", "preset9", "zoomOut"] {
+            assert!(!ids.contains(&quiet), "{quiet} must not be registered in All day");
+        }
+        for kept in ["draw", "hideAll", "hideCursor", "check", "layout1"] {
+            assert!(ids.contains(&kept), "{kept} stays");
+        }
+        assert_eq!(ids.len(), ACTIONS.len() - 13);
+    }
+
+    #[test]
+    fn a_normal_take_still_registers_everything() {
+        assert_eq!(registered_for(false, false).len(), ACTIONS.len());
+    }
+
+    #[test]
+    fn he_can_turn_the_all_day_keys_back_on() {
+        assert_eq!(registered_for(true, true).len(), ACTIONS.len());
+    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()

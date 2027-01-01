@@ -1,4 +1,5 @@
 // Settings (DESIGN-SYSTEM.md section 6 "Settings"): every setting the app has, in one place.
+import { AllDayKeysRow } from "./AllDayKeysRow";
 import { NeverRecordRows } from "./NeverRecordRows";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../components/Icon";
@@ -267,6 +268,7 @@ export function Settings() {
             <DeviceRows api={api} />
             <LookDefaultRow />
             <NeverRecordRows api={api} onError={setWarning} />
+            <AllDayKeysRow api={api} onError={setWarning} />
           </section>
           <section className="st-sec" id="st-hotkeys">
             <div className="st-head">

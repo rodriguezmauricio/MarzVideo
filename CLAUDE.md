@@ -238,6 +238,21 @@ Windows-first screen recorder + non-destructive editor (Tauri 2, Rust, React/TS)
   `ffprobe.exe` (plus DLLs of a shared FFmpeg build) in `publish\`. marzos-desktop `scripts/share-recorder.ps1` runs it from
   the laptop's auto-update when this repo's default branch moves and drops it into the shared Google Drive folder; his
   wife's MarzOS Desktop installs and updates it from there, only while the Recorder is closed. Whisper is not in the drop yet.
+- **Done (1 Jan 2027, branch `claude/project-thread-5mjay7`, not run on Windows yet):** Pack 1 "never lose a day" from the council
+  review (plan `recorder-council/PLAN-pack1-never-lose-a-day.md` in the MarzOS project files). One log file per day in
+  `%LOCALAPPDATA%\com.marz.recorder\logs` (`crates/capture/src/log.rs`, 7 days). All day: a part that cannot start is tried
+  again for as long as it takes (1, 2, 5, 10, then every 30 s) and a part's `Failed` starts a new part; only disk low or Stop end
+  the day (`allday.rs` `HandOver`, `win/all_day.rs`). Windows stays awake while it records (`power.rs`); a wall clock jump
+  closes the old piece and starts a new one. When All day ends by itself: a message box, and "All day stopped at 04:25: reason"
+  on Home until closed (`stopnote.rs`, `win/alarm.rs`, `src-tauri/src/alarm.rs`). The mic reconnects like the computer sound and
+  "Windows default" follows the default mic (`reconnect.rs`, `win/mic.rs`). 60 s of zero sound raises a warning and each part
+  writes `tracks.mic.health` (`silence.rs`). In All day the stop, pause, mute and zoom keys are not registered unless Settings >
+  Devices turns them on (`hotkeys.rs` `registered_for`); pause and mute show on the Hide all dot with a reminder every 10 minutes
+  (`recorder/reminder.ts`). One app at a time (`tauri-plugin-single-instance`); the crash marker is touched every 5 s and a
+  folder with a fresh marker is live: `recover` and Discard refuse it, Home does not list it as Interrupted (`recover.rs`
+  `is_live`). A part whose stop failed is recovered and only saved parts are counted; failed voice squeezes are retried at each
+  roll, at stop and at app start (`squeeze.rs` `SqueezeQueue`). Proof: unit tests in `marz-capture` with fake clocks and devices.
+  Not checked: sleep and wake, a real mic unplug, the message box, the single-instance focus, all on Windows.
 - **Not checked by hand yet:** the owner checks in `docs/spikes/2026-11-17-owner-checks.md` (clean 3-minute run,
   flash and beep sync, clicks, static screen, mic unplug, 60 Hz, real hotkeys), plus: open New recording once and
   look at the overlay, play an export in Windows Media Player, upload one export of each preset privately and

@@ -1,6 +1,7 @@
 //! Marz Recorder desktop shell: a Tauri 2 window around the editor.
 
 mod ai;
+mod alarm;
 mod archive;
 mod audio;
 mod background;
@@ -24,6 +25,19 @@ use tauri::Manager;
 pub fn run() {
     webview::set_browser_args();
     tauri::Builder::default()
+        // Must be the first plugin. A second copy of the app would see a live recording as
+        // "Interrupted" and could recover (squeeze, delete) files the first copy is still writing.
+        // It closes itself and the running copy comes to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            marz_capture::log::event("app", "a second copy was started; it closed itself");
+            if let Some(bar) = app.get_webview_window(recorder::BAR).filter(|w| w.is_visible().unwrap_or(false)) {
+                let _ = bar.set_focus();
+            } else if let Some(main) = app.get_webview_window("main") {
+                let _ = main.unminimize();
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(projects::Allowed::default())
         .manage(recorder::Recorder::default())
@@ -37,7 +51,9 @@ pub fn run() {
         .manage(archive::StorageJob::default())
         .manage(settings::SettingsMeter::default())
         .setup(|app| {
+            alarm::start_log(app.handle());
             settings::apply_stored_hotkeys(app.handle());
+            projects::retry_squeezes_at_start(app.handle());
             Ok(())
         })
         .on_window_event(close::on_window_event)
@@ -120,6 +136,10 @@ pub fn run() {
             settings::settings_set_onboarding,
             settings::settings_never_record,
             settings::settings_set_never_record,
+            settings::settings_all_day_keys,
+            settings::settings_set_all_day_keys,
+            alarm::last_stop_get,
+            alarm::last_stop_dismiss,
             settings::settings_devices,
             settings::settings_meter,
             settings::ai_status,

@@ -47,6 +47,10 @@ pub struct Stored {
     /// "All day" never-record rules (apps and title words). None: the built-in list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_record: Option<marz_capture::privacy::NeverRecord>,
+    /// Keep the stop, pause, mute and zoom hotkeys live in "All day" too (off by default: a
+    /// browser's Ctrl+Shift+R or a call app's mute key could end the day's recording).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day_keys: bool,
     /// Keys a later build wrote: kept as they are.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -111,9 +115,25 @@ pub(crate) fn exports_root(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// At start: use the rebound hotkeys. A file with bad combos falls back to the defaults.
 pub fn apply_stored_hotkeys(app: &AppHandle) {
-    if hotkeys::set_overrides(&load(app).hotkeys).is_err() {
+    let stored = load(app);
+    if hotkeys::set_overrides(&stored.hotkeys).is_err() {
         let _ = hotkeys::set_overrides(&BTreeMap::new());
     }
+    hotkeys::set_all_day_keys(stored.all_day_keys);
+}
+
+/// Whether the stop, pause, mute and zoom keys stay live in "All day".
+#[tauri::command(async)]
+pub fn settings_all_day_keys(app: AppHandle) -> bool {
+    load(&app).all_day_keys
+}
+
+/// Switch them on or off. Used from the next "All day" recording.
+#[tauri::command(async)]
+pub fn settings_set_all_day_keys(app: AppHandle, on: bool) -> Result<bool, String> {
+    update(&app, |s| s.all_day_keys = on)?;
+    hotkeys::set_all_day_keys(on);
+    Ok(on)
 }
 
 #[derive(Serialize)]

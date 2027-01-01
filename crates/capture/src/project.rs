@@ -76,6 +76,10 @@ pub struct ProjectMeta {
     /// recovered). Only in the crash marker; `project.json` has no such field. Missing in older markers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all_day: bool,
+    /// What the mic did during the part (lost and muted seconds, loudest peak, silence alarms).
+    /// Written at stop under `tracks.mic.health`; never in the crash marker.
+    #[serde(default, skip_serializing)]
+    pub mic_health: Option<crate::silence::MicHealth>,
 }
 
 /// Ease length for live zooms, both ways.
@@ -113,6 +117,14 @@ pub fn project_json(meta: &ProjectMeta) -> Value {
     let mut tracks = json!({ "screen": { "file": "screen.mp4", "offsetUs": meta.screen_offset_us } });
     if let Some(mic) = &meta.mic {
         tracks["mic"] = json!({ "file": "mic.wav", "offsetUs": mic.offset_us, "volume": 1, "muted": false });
+        if let Some(h) = &meta.mic_health {
+            tracks["mic"]["health"] = json!({
+                "lostSeconds": h.lost_seconds,
+                "mutedSeconds": h.muted_seconds,
+                "peak": h.peak,
+                "silentAlarms": h.silent_alarms,
+            });
+        }
     }
     if meta.system_audio {
         tracks["system"] = json!({ "file": "system.wav", "offsetUs": 0, "volume": 1, "muted": false });
@@ -182,6 +194,13 @@ pub fn iso_utc_now() -> String {
 /// Name of the file that marks a recording in progress.
 pub const CRASH_MARKER: &str = ".recording";
 
+/// Tell other copies of the app that this recording is alive: the marker's modified time is
+/// its heartbeat (`recover::is_live`). Cheap; called every few seconds while recording.
+pub fn touch_marker(dir: &Path) -> io::Result<()> {
+    let f = std::fs::OpenOptions::new().write(true).open(dir.join(CRASH_MARKER))?;
+    f.set_modified(std::time::SystemTime::now())
+}
+
 /// Write the crash marker: the `ProjectMeta` known at start (duration, offsets and zooms still empty),
 /// rewritten once the real offsets are known.
 pub fn write_crash_marker(dir: &Path, meta: &ProjectMeta) -> io::Result<()> {
@@ -223,6 +242,7 @@ mod tests {
             presets,
             zooms,
             all_day: false,
+            mic_health: None,
         }
     }
 

@@ -243,6 +243,14 @@ export function Home() {
   const recordKey = useHotkey("recordStop");
   const [raw, setRaw] = useState<ProjectRow[] | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  // "All day stopped at 04:25: reason" stays here until it is closed, also after a restart.
+  const [stopLine, setStopLine] = useState<string | null>(null);
+  const loadStopLine = useCallback(() => void api.lastStop().then(setStopLine, () => undefined), [api]);
+  useEffect(() => loadStopLine(), [loadStopLine]);
+  const closeStopLine = () => {
+    setStopLine(null);
+    void api.dismissStop().catch(() => undefined);
+  };
   /** The row whose storage bar is open (one at a time), the archive folder setting, a running step. */
   const [storageFor, setStorageFor] = useState<string | null>(null);
   const [settings, setSettings] = useState<ArchiveSettings | null>(null);
@@ -279,9 +287,10 @@ export function Home() {
     () =>
       api.onAllDayStopped((text) => {
         setWarning(text);
+        loadStopLine();
         void refresh();
       }),
-    [api, refresh],
+    [api, refresh, loadStopLine],
   );
 
   const newRecording = useCallback(() => void api.openRecorder().catch((err) => setWarning(message(err))), [api]);
@@ -352,6 +361,7 @@ export function Home() {
           </button>
         </span>
       </header>
+      {stopLine && <WarningBar text={stopLine} onClose={closeStopLine} />}
       {warning && <WarningBar text={warning} />}
       {empty ? (
         <main className="h-empty">
